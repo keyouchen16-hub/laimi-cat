@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><title>来咪打字猫</title>
+<style>html,body{margin:0;padding:0;background:transparent;overflow:hidden;width:100%;height:100%;user-select:none}
+canvas{display:block;width:100vw;height:100vh;cursor:grab}</style></head>
+<body><canvas id="stage"></canvas>
+<script>
+(function(){
+"use strict";
+const W=900,H=672;
+/* 桌面窗口只显示内容区（裁掉四周空白） */
+const VIEW={x:112,y:88,w:676,h:584};
+const cv=document.getElementById("stage"),ctx=cv.getContext("2d");
+let DPR=1;
+function resize(){
+  DPR=Math.min((window.devicePixelRatio||1)*window.innerWidth/VIEW.w,3);
+  cv.width=Math.round(VIEW.w*DPR);cv.height=Math.round(VIEW.h*DPR);
+}
+resize();window.addEventListener("resize",resize);
+const C={ink:"#5a3a22",kbEdge:"#5fa595",kbDark:"#3f7a6b",keyTop:"#f6ddc0",keyBot:"#e6bf95",keyEdge:"#b98a58"};
+
+function loadImg(src){const im=new Image();im.src=src;return im}
+const catImg=loadImg("typing_cat.png");
+let imgReady=false;catImg.onload=()=>{imgReady=true};
+
+/* 布局：猫右移+下移，使双爪对准 home 区 */
+const CAT_SCALE=560,CAT_X=210,CAT_Y=75;
+const S=CAT_SCALE/640;
+function g2c(px,py){return {x:CAT_X+px*S,y:CAT_Y+py*S}}
+
+/* 肩关节与前肢静止姿态（640图坐标） */
+const ARM={
+  L:{S:{x:178,y:428},E:{x:112,y:505},P:{x:90,y:548}},
+  R:{S:{x:218,y:432},E:{x:202,y:512},P:{x:215,y:582}}
+};
+const SKIN={x0:36,y0:384,x1:276,y1:620,step:8};
+
+/* 键盘（旋转180°，空格行朝猫） */
+const ROWS=[
+  [["Esc",1],["1",1],["2",1],["3",1],["4",1],["5",1],["6",1],["7",1],["8",1],["9",1],["0",1],["-",1],["=",1],["Back",2]],
+  [["Tab",1.5],["Q",1],["W",1],["E",1],["R",1],["T",1],["Y",1],["U",1],["I",1],["O",1],["P",1],["[",1],["]",1],["\\",1.5]],
+  [["Caps",1.75],["A",1],["S",1],["D",1],["F",1],["G",1],["H",1],["J",1],["K",1],["L",1],[";",1],["'",1],["Enter",2.25]],
+  [["Shift",2.25],["Z",1],["X",1],["C",1],["V",1],["B",1],["N",1],["M",1],[",",1],[".",1],["/",1],["Shift",2.75]],
+  [["Ctrl",1.25],["Win",1.25],["Alt",1.25],["Space",6.25],["Alt",1.25],["Fn",1],["Ctrl",1.25],["←",1],["↓",1],["→",1]]
+];
+const DRAW_ROWS=ROWS.slice().reverse().map(r=>r.slice().reverse());
+const KW=38,GAP=4,KH=27;
+const KB={x:0,y:506,w:0,h:158};
+const keys=[];
+(function(){
+  const wof=u=>u*KW+(u-1)*GAP;
+  const rowW=DRAW_ROWS.map(r=>r.reduce((s,k)=>s+wof(k[1])+GAP,0)-GAP);
+  const inner=Math.max(...rowW);
+  KB.w=inner+24;KB.x=(W-KB.w)/2;
+  DRAW_ROWS.forEach((row,ri)=>{
+    let x=KB.x+12+(inner-rowW[ri])/2;
+    row.forEach(([label,u])=>{
+      keys.push({label,x,y:518+ri*(KH+GAP),w:wof(u),h:KH,down:0});
+      x+=wof(u)+GAP;
+    });
+  });
+})();
+const MAP={Escape:"Esc",Backspace:"Back",Tab:"Tab",CapsLock:"Caps",Enter:"Enter",ShiftLeft:"Shift",ShiftRight:"Shift",
+ ControlLeft:"Ctrl",ControlRight:"Ctrl",AltLeft:"Alt",AltRight:"Alt",MetaLeft:"Win",MetaRight:"Win",Space:"Space",
+ ArrowLeft:"←",ArrowDown:"↓",ArrowRight:"→",BracketLeft:"[",BracketRight:"]",Backslash:"\\",Semicolon:";",Quote:"'",
+ Comma:",",Period:".",Slash:"/",Minus:"-",Equal:"="};
+const LEFT_KEYS=new Set(["A","S","D","F","G","Q","W","E","R","T","Z","X","C","V","B","Caps","Tab","Shift","Ctrl","Win","Alt","Esc"]);
+
+const easeOut=t=>1-Math.pow(1-t,3);
+const easeIn=t=>t*t;
+const easeInOut=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
+const lerp=(a,b,t)=>a+(b-a)*t;
+const clamp=(v,a,b)=>v<a?a:(v>b?b:v);
+
+/* home 区键：爪子自然可达 */
+const HOME_L=["K","J","H"];   // 屏幕左爪负责
+const HOME_R=["G","F","D"];   // 屏幕右爪负责
+function keyCenter(label){const k=keys.find(kk=>kk.label===label);return k?{x:k.x+k.w/2,y:k.y}:null}
+
+/* 每只爪的摆角 delta（绕肩刚性旋转，骨长恒定） */
+const ANG={L:0,R:0}, ANG_MAX=0.72;  // ±41°
+function restAngle(side){
+  const a=ARM[side];return Math.atan2(a.P.y-a.S.y,a.P.x-a.S.x);
+}
+// 目标键(画布坐标) -> 目标摆角增量（clamp 到自然范围）
+function deltaFor(side,targetCanvas){
+  const a=ARM[side];
+  const tx=(targetCanvas.x-CAT_X)/S,ty=(targetCanvas.y-CAT_Y)/S;
+  const ta=Math.atan2(ty-a.S.y,tx-a.S.x);
+  let d=ta-restAngle(side);
+  while(d>Math.PI)d-=Math.PI*2;while(d<-Math.PI)d+=Math.PI*2;
+  return clamp(d,-ANG_MAX,ANG_MAX);
+}
+// 当前骨骼端点（绕肩旋转 delta）
+function poseArm(side,delta){
+  const a=ARM[side],ang=delta,cs=Math.cos(ang),sn=Math.sin(ang);
+  const rot=p=>{const vx=p.x-a.S.x,vy=p.y-a.S.y;return {x:a.S.x+vx*cs-vy*sn,y:a.S.y+vx*sn+vy*cs}};
+  return {S:a.S,E:rot(a.E),P:rot(a.P)};
+}
+
+/* 蒙皮权重：肩端 0，爪端 1 */
+function skinW(gx,gy,side){
+  const a=ARM[side];
+  const d=Math.hypot(gx-a.S.x,gy-a.S.y);
+  const maxd=Math.hypot(a.P.x-a.S.x,a.P.y-a.S.y);
+  const t=clamp((d-24)/(maxd*0.72),0,1);
+  return t*t*(3-2*t);
+}
+// 把 640 图点按绕肩旋转 delta 变换（权重渐变）
+function skinPoint(gx,gy,deltas){
+  let p={x:gx,y:gy};
+  for(const side of ["L","R"]){
+    const w=skinW(gx,gy,side),d=deltas[side]*w;
+    if(Math.abs(d)<1e-4)continue;
+    const a=ARM[side],cs=Math.cos(d),sn=Math.sin(d);
+    const vx=p.x-a.S.x,vy=p.y-a.S.y;
+    p={x:a.S.x+vx*cs-vy*sn,y:a.S.y+vx*sn+vy*cs};
+  }
+  return p;
+}
+
+/* 爪状态机：抬起->横跨->下落->按压->回弹 */
+const PH=["lift","travel","strike","press","release"];
+const DUR={lift:100,travel:80,strike:55,press:80,release:160};
+class Paw{
+  constructor(side){this.side=side;this.phase="idle";this.t=0;this.queue=[];this.target=null;this.press=0;this.fromK=this.toK=null}
+  strike(label){if(!label)return;if(this.queue.length<5)this.queue.push(label);if(this.phase==="idle")this.advance()}
+  advance(){
+    const label=this.queue.shift();
+    if(!label){this.phase="idle";this.t=0;return}
+    this.target=label;
+    const homeKey=(this.side==="L"?HOME_L:HOME_R)[0];
+    this.fromK=this.toK||homeKey;
+    this.toK=keyCenter(label)||keyCenter(homeKey);
+    this.phase="lift";this.t=0;
+  }
+  restPt(){const a=ARM[this.side];return {x:CAT_X+a.P.x*S,y:CAT_Y+a.P.y*S}}
+  update(dt,now){
+    if(this.phase==="idle"){this.press+=(0-this.press)*Math.min(1,dt/80);return}
+    this.t+=dt/DUR[this.phase];
+    const t=Math.min(this.t,1),ph=this.phase;
+    const rest=this.restPt();
+    const from=keyCenter(this.fromK)||rest,to=this.toK||rest;
+    if(ph==="lift"){
+      this.cur={x:lerp(rest.x,from.x,easeOut(t)),y:lerp(rest.y,from.y-14,easeOut(t))};this.press=0;
+    }else if(ph==="travel"){
+      this.cur={x:lerp(from.x,to.x,easeInOut(t)),y:lerp(from.y-14,to.y-14,easeInOut(t))};
+    }else if(ph==="strike"){
+      this.cur={x:to.x,y:lerp(to.y-14,to.y,easeIn(t))};this.press=Math.min(1,t*1.4);
+    }else if(ph==="press"){
+      this.cur={x:to.x,y:to.y};this.press=1;
+    }else if(ph==="release"){
+      this.press=1-easeOut(t);
+      this.cur={x:lerp(to.x,rest.x,easeOut(t)),y:lerp(to.y,rest.y,easeOut(t))};
+    }
+    if(this.t>=1){
+      this.t=0;const i=PH.indexOf(ph);
+      if(i>=PH.length-1){this.phase="idle";this.target=null;this.cur=null;this.toK=null}
+      else this.phase=PH[i+1];
+    }
+  }
+}
+let pawL=new Paw("L"),pawR=new Paw("R");
+const cat={blink:0,blinkNext:2400,blinkPhase:"open",petT:0};
+const EYES=[g2c(149,163),g2c(229,178)];
+
+function roundRect(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()}
+
+function drawCat(deltas,showArm,now){
+  const breath=1+Math.sin(now/1250)*.004;
+  ctx.save();
+  const ccx=CAT_X+CAT_SCALE/2,ccy=CAT_Y+CAT_SCALE/2;
+  ctx.translate(ccx,ccy);ctx.scale(breath,breath);ctx.translate(-ccx,-ccy);
+  const active=Math.abs(deltas.L)>1e-3||Math.abs(deltas.R)>1e-3;
+  if(!active){
+    ctx.drawImage(catImg,CAT_X,CAT_Y,CAT_SCALE,CAT_SCALE);
+  }else{
+    const {x0,y0,x1,y1,step}=SKIN;
+    const gx=CAT_X+x0*S,gy=CAT_Y+y0*S,gw=(x1-x0)*S,gh=(y1-y0)*S;
+    ctx.save();ctx.beginPath();ctx.rect(-40,-40,W+80,H+80);ctx.rect(gx,gy,gw,gh);ctx.clip("evenodd");
+    ctx.drawImage(catImg,CAT_X,CAT_Y,CAT_SCALE,CAT_SCALE);
+    ctx.restore();
+    const pad=.8;
+    for(let gy0=y0;gy0<y1;gy0+=step){
+      for(let gx0=x0;gx0<x1;gx0+=step){
+        const p=skinPoint(gx0+step/2,gy0+step/2,deltas);
+        const sw=Math.min(step+pad,x1-gx0),sh=Math.min(step+pad,y1-gy0);
+        const dx=(p.x-(gx0+step/2))*S,dy=(p.y-(gy0+step/2))*S;
+        ctx.drawImage(catImg,gx0,gy0,sw,sh,CAT_X+gx0*S+dx,CAT_Y+gy0*S+dy,sw*S+.5,sh*S+.5);
+      }
+    }
+  }
+  ctx.restore();
+  if(showArm)drawArms(deltas);
+}
+function drawArms(deltas){
+  ctx.save();ctx.lineWidth=2.2;ctx.lineCap="round";
+  for(const side of ["L","R"]){
+    const pose=poseArm(side,deltas[side]);
+    const a=g2c(pose.S.x,pose.S.y),b=g2c(pose.E.x,pose.E.y),c=g2c(pose.P.x,pose.P.y);
+    ctx.strokeStyle=side==="L"?"rgba(40,120,220,.8)":"rgba(220,70,40,.8)";
+    ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.lineTo(c.x,c.y);ctx.stroke();
+    ctx.fillStyle=ctx.strokeStyle;
+    [a,b,c].forEach(p=>{ctx.beginPath();ctx.arc(p.x,p.y,3.2,0,Math.PI*2);ctx.fill()});
+  }
+  ctx.restore();
+}
+function drawBlink(now){
+  let close=0;
+  if(cat.blinkPhase==="close"){
+    close=Math.sin(Math.min(cat.blink/1,1)*Math.PI);
+    if(cat.blink>=1){cat.blinkPhase="open";cat.blinkNext=now+1800+Math.random()*3200}
+  }
+  if(cat.petT>0)close=Math.max(close,.85);
+  if(close>.03){
+    EYES.forEach((e,i)=>{
+      const dir=i===0?1:-1;ctx.save();ctx.translate(e.x,e.y);ctx.rotate(dir*.10);
+      const g=ctx.createLinearGradient(0,-22*S*3,0,22*S*3);
+      g.addColorStop(0,"#b99a72");g.addColorStop(.5,"#a98863");g.addColorStop(1,"#c0a079");
+      ctx.fillStyle=g;ctx.beginPath();ctx.ellipse(0,2*S,30*S,27*S,0,0,Math.PI*2);ctx.fill();
+      ctx.strokeStyle=C.ink;ctx.lineCap="round";ctx.lineWidth=2.2;
+      ctx.beginPath();ctx.moveTo(-20*S,3*S);ctx.quadraticCurveTo(0,10*S,20*S,3*S);ctx.stroke();
+      ctx.lineWidth=1.8;ctx.beginPath();ctx.moveTo(19*S,3*S);ctx.lineTo(24*S,0);ctx.stroke();
+      ctx.restore();
+    });
+  }
+  if(cat.petT>0){
+    const t=1-cat.petT;ctx.fillStyle="rgba(255,255,255,.85)";ctx.strokeStyle="rgba(120,90,60,.5)";ctx.lineWidth=1;
+    for(let i=0;i<3;i++){const bx=CAT_X+CAT_SCALE/2-30-i*16,by=CAT_Y+118-t*60-i*10;
+      ctx.beginPath();ctx.arc(bx,by,4+i*1.5,0,Math.PI*2);ctx.fill();ctx.stroke()}
+  }
+}
+function drawKeyboard(){
+  ctx.save();
+  ctx.fillStyle="rgba(0,0,0,.18)";roundRect(KB.x+3,KB.y+8,KB.w,KB.h,14);ctx.fill();
+  const bg=ctx.createLinearGradient(0,KB.y,0,KB.y+KB.h);
+  bg.addColorStop(0,C.kbEdge);bg.addColorStop(1,C.kbDark);
+  ctx.fillStyle=bg;roundRect(KB.x,KB.y,KB.w,KB.h,14);ctx.fill();
+  ctx.strokeStyle=C.kbDark;ctx.lineWidth=2;ctx.stroke();
+  keys.forEach(k=>{
+    if(k.down>0){ctx.fillStyle="rgba(0,0,0,.22)";roundRect(k.x+1,k.y+2+k.down*3,k.w,k.h,6);ctx.fill()}
+    const g=ctx.createLinearGradient(0,k.y,0,k.y+k.h);
+    g.addColorStop(0,C.keyTop);g.addColorStop(1,C.keyBot);
+    ctx.fillStyle=g;ctx.strokeStyle=C.keyEdge;ctx.lineWidth=1;
+    roundRect(k.x,k.y+k.down*3,k.w,k.h-k.down,6);ctx.fill();ctx.stroke();
+    if(k.label!=="Space"){
+      ctx.save();ctx.translate(k.x+k.w/2,k.y+k.h/2+k.down*3);ctx.rotate(Math.PI);
+      ctx.fillStyle="#6b4526";ctx.font="700 9px system-ui";ctx.textAlign="center";ctx.textBaseline="middle";
+      ctx.fillText(k.label,0,0);ctx.restore();
+    }
+  });
+  ctx.restore();
+}
+const sparks=[];
+function burst(x,y){for(let i=0;i<6;i++)sparks.push({x,y,vx:(Math.random()-.5)*3,vy:-Math.random()*3-1,r:1+Math.random()*2,a:1})}
+
+let last=performance.now(),autoTimer=0,autoOn=false,speed=170,showArm=false;
+const DEMO=[
+  ["H","G"],["J","F"],["K","D"],["H","G"],["J","F"],["K","D"],["H","F"],["J","G"]
+];
+let di=0;
+function tick(now){
+  const dt=Math.min(now-last,50);last=now;
+  ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,cv.width,cv.height);
+  ctx.setTransform(DPR,0,0,DPR,-VIEW.x*DPR,-VIEW.y*DPR);
+  if(imgReady){
+    if(autoOn){
+      autoTimer+=dt;
+      if(autoTimer>=speed){
+        autoTimer=0;
+        const pair=DEMO[di%DEMO.length];di++;
+        pawL.strike(pair[0]);pawR.strike(pair[1]);
+      }
+    }
+    if(cat.blinkPhase==="open"&&now>cat.blinkNext){cat.blinkPhase="close";cat.blink=0}
+    if(cat.blinkPhase==="close")cat.blink+=dt/160;
+    if(cat.petT>0)cat.petT=Math.max(0,cat.petT-dt/1400);
+    pawL.update(dt,now);pawR.update(dt,now);
+    keys.forEach(k=>k.down=Math.max(0,k.down-dt/90));
+    [pawL,pawR].forEach(p=>{
+      if((p.phase==="strike"||p.phase==="press")&&p.target){
+        const k=keys.find(kk=>kk.label===p.target);
+        if(k){if(k.down<.5)burst(k.x+k.w/2,k.y+4);k.down=1}
+      }
+    });
+    // 摆角 = 目标键方向 - 抬爪量（抬起时明显上摆，落下归位敲键）
+    function pawDelta(p,side){
+      if(!p.cur)return 0;
+      const base=deltaFor(side,p.cur);
+      const lift=(p.phase!=="idle")?(1-p.press)*0.26:0;
+      return base-lift;
+    }
+    const deltas={L:pawDelta(pawL,"L"),R:pawDelta(pawR,"R")};
+    drawKeyboard();
+    drawCat(deltas,showArm,now);
+    drawBlink(now);
+    for(let i=sparks.length-1;i>=0;i--){const s=sparks[i];s.x+=s.vx;s.y+=s.vy;s.vy+=.15;s.a-=.03;if(s.a<=0)sparks.splice(i,1)}
+    sparks.forEach(s=>{ctx.fillStyle="rgba(232,162,77,"+s.a+")";ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,Math.PI*2);ctx.fill()});
+  }
+  requestAnimationFrame(tick);
+}
+
+/* ---------- 桌面版：全局按键 + 拖动 + 摸头 ---------- */
+const RDEV={Space:"Space",Return:"Enter",Backspace:"Back",Tab:"Tab",CapsLock:"Caps",Escape:"Esc",
+ ShiftLeft:"Shift",ShiftRight:"Shift",ControlLeft:"Ctrl",ControlRight:"Ctrl",Alt:"Alt",AltGr:"Alt",
+ MetaLeft:"Win",MetaRight:"Win",LeftArrow:"←",RightArrow:"→",DownArrow:"↓",UpArrow:"↓",Function:"Fn",
+ SemiColon:";",Quote:"'",Comma:",",Dot:".",Slash:"/",Minus:"-",Equal:"=",LeftBracket:"[",RightBracket:"]",
+ BackSlash:"\\",IntlBackslash:"\\",BackQuote:"1"};
+function labelFromRdev(name){
+  if(/^Key[A-Z]$/.test(name))return name.slice(3);
+  if(/^Num[0-9]$/.test(name))return name.slice(3);
+  if(/^Kp[0-9]$/.test(name))return name.slice(2);
+  return RDEV[name]||null;
+}
+const MID_X=(CAT_X+ARM.L.P.x*S+CAT_X+ARM.R.P.x*S)/2;
+let alt=0;
+function hit(label){
+  let k=label&&keyCenter(label);
+  if(!k){ // 没画在键盘上的键：交替敲 home 键
+    alt^=1;const p=alt?pawL:pawR;p.strike((alt?HOME_L:HOME_R)[Math.floor(Math.random()*3)]);return;
+  }
+  (k.x<MID_X?pawL:pawR).strike(label);
+}
+const T=window.__TAURI__;
+if(T&&T.event){
+  T.event.listen("global-key",e=>hit(labelFromRdev(e.payload)));
+  T.event.listen("toggle-auto",()=>{autoOn=!autoOn});
+  T.event.listen("toggle-arm",()=>{showArm=!showArm});
+  T.event.listen("pet",()=>{cat.petT=1});
+}else{
+  // 浏览器里预览用
+  window.addEventListener("keydown",e=>{if(e.repeat)return;
+    const c=e.code;hit(/^Key/.test(c)?c.slice(3):/^Digit/.test(c)?c.slice(5):(MAP[c]||null))});
+}
+// 摸头区（画布坐标）
+const HEAD={x0:CAT_X+95*S,y0:CAT_Y+30*S,x1:CAT_X+355*S,y1:CAT_Y+280*S};
+cv.addEventListener("mousedown",e=>{
+  if(e.button!==0)return;
+  const r=cv.getBoundingClientRect();
+  const x=VIEW.x+(e.clientX-r.left)/r.width*VIEW.w,y=VIEW.y+(e.clientY-r.top)/r.height*VIEW.h;
+  if(x>HEAD.x0&&x<HEAD.x1&&y>HEAD.y0&&y<HEAD.y1){cat.petT=1;cat.blinkPhase="open";}
+  else if(T&&T.window){T.window.getCurrentWindow().startDragging();}
+});
+cv.addEventListener("contextmenu",e=>e.preventDefault());
+requestAnimationFrame(tick);
+})();
+</script></body></html>
