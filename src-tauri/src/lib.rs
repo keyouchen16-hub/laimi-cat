@@ -28,6 +28,76 @@ fn start_key_listener(app: tauri::AppHandle) {
     });
 }
 
+/// 自动更新：监视 %USERPROFILE%\LaimiCat-updates，出现更高版本的安装包就静默覆盖安装并重启
+fn parse_ver(name: &str) -> Option<(u32, u32, u32)> {
+    let v = name.strip_prefix("LaimiCat_")?.split('_').next()?;
+    let mut it = v.split('.').map(|x| x.parse::<u32>().ok());
+    Some((it.next()??, it.next()??, it.next()??))
+}
+
+fn start_updater(app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        let Some(home) = std::env::var_os("USERPROFILE") else { return };
+        let dir = std::path::PathBuf::from(home).join("LaimiCat-updates");
+        let _ = std::fs::create_dir_all(&dir);
+        let cur = parse_ver(&format!("LaimiCat_{}_", env!("CARGO_PKG_VERSION"))).unwrap_or((0, 0, 0));
+        // 清理旧安装包
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for e in rd.flatten() {
+                let n = e.file_name().to_string_lossy().to_string();
+                if let Some(v) = parse_ver(&n) {
+                    if v <= cur {
+                        let _ = std::fs::remove_file(e.path());
+                    }
+                }
+            }
+        }
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(4));
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            let mut best: Option<((u32, u32, u32), std::path::PathBuf)> = None;
+            for e in rd.flatten() {
+                let n = e.file_name().to_string_lossy().to_string();
+                if !n.ends_with("-setup.exe") {
+                    continue;
+                }
+                if let Some(v) = parse_ver(&n) {
+                    if v > cur && best.as_ref().map_or(true, |b| v > b.0) {
+                        best = Some((v, e.path()));
+                    }
+                }
+            }
+            let Some((_, p)) = best else { continue };
+            // 等文件写完（大小稳定）
+            let s1 = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            let s2 = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+            if s1 == 0 || s1 != s2 {
+                continue;
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                let Ok(exe) = std::env::current_exe() else { continue };
+                let script = format!(
+                    "/C \"ping -n 3 127.0.0.1 >nul & \"{}\" /S & start \"\" \"{}\"\"",
+                    p.display(),
+                    exe.display()
+                );
+                if std::process::Command::new("cmd")
+                    .raw_arg(script)
+                    .creation_flags(0x08000000)
+                    .spawn()
+                    .is_ok()
+                {
+                    app.exit(0);
+                    return;
+                }
+            }
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -44,6 +114,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .setup(|app| {
             start_key_listener(app.handle().clone());
+            start_updater(app.handle().clone());
 
             let s1 = MenuItem::with_id(app, "s40", "小", true, None::<&str>)?;
             let s2 = MenuItem::with_id(app, "s50", "中", true, None::<&str>)?;
@@ -59,11 +130,12 @@ pub fn run() {
             let show = MenuItem::with_id(app, "show", "显示猫咪", true, None::<&str>)?;
             let hide = MenuItem::with_id(app, "hide", "藏起来", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+            let ver = MenuItem::with_id(app, "ver", concat!("版本 ", env!("CARGO_PKG_VERSION")), false, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let sep2 = PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(
                 app,
-                &[&show, &hide, &sep, &size, &top, &pass, &boot, &sep2, &demo, &pet, &quit],
+                &[&show, &hide, &sep, &size, &top, &pass, &boot, &sep2, &demo, &pet, &ver, &quit],
             )?;
 
             let (top_c, pass_c, boot_c) = (top.clone(), pass.clone(), boot.clone());
