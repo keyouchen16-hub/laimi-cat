@@ -7,8 +7,8 @@ use tauri::{
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
-const BASE_W: f64 = 728.0;
-const BASE_H: f64 = 584.0;
+const BASE_W: f64 = 620.0;
+const BASE_H: f64 = 540.0;
 
 fn start_key_listener(app: tauri::AppHandle) {
     std::thread::spawn(move || {
@@ -36,7 +36,11 @@ pub fn run() {
                 let _ = w.show();
             }
         }))
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(tauri_plugin_window_state::StateFlags::POSITION)
+                .build(),
+        )
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .setup(|app| {
             start_key_listener(app.handle().clone());
@@ -73,9 +77,9 @@ pub fn run() {
                         let _ = w.set_size(LogicalSize::new(BASE_W * k, BASE_H * k));
                     };
                     match e.id.as_ref() {
-                        "s40" => scale(0.4),
-                        "s50" => scale(0.5),
-                        "s70" => scale(0.7),
+                        "s40" => scale(0.45),
+                        "s50" => scale(0.6),
+                        "s70" => scale(0.8),
                         "s100" => scale(1.0),
                         "top" => {
                             let _ = w.set_always_on_top(top_c.is_checked().unwrap_or(true));
