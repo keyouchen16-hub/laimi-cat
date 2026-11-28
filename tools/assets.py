@@ -44,10 +44,10 @@ body=im.copy();body[tm&(xx>=458)]=0
 YCUT=468
 def poly_mask(pts):
     m=Image.new('L',(W,H),0);ImageDraw.Draw(m).polygon([(40+x/3,420+y/3) for x,y in pts],fill=255)
-    m=np.array(m).astype(np.float32)/255.;m[:YCUT,:]=0
+    m=np.array(m).astype(np.float32)/255.;m[:YCUT-14,:]=0
     m=cv2.GaussianBlur(m,(0,0),0.8)
     # 上沿 14px 渐隐，抬爪时和身体融在一起
-    fade=np.clip((yy-YCUT)/14.,0,1);return m*fade
+    fade=np.clip((yy-(YCUT-14))/14.,0,1);return m*fade
 LEGS={'L':[(265,0),(250,110),(190,260),(95,290),(55,340),(48,420),(80,462),(160,487),(262,468),(332,422),(372,345),(402,280),(422,190),(432,100),(425,0)],
       'R':[(520,120),(600,175),(592,240),(545,320),(472,385),(420,408),(398,450),(408,522),(450,565),(540,590),(645,590),(705,568),(728,510),(722,440),(702,380),(692,300),(682,200),(655,120)]}
 for k,pts in LEGS.items():

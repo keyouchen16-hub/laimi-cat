@@ -198,10 +198,10 @@ pub fn run() {
             start_key_listener(app.handle().clone());
             start_updater(app.handle().clone());
 
-            let s1 = MenuItem::with_id(app, "s40", "小", true, None::<&str>)?;
-            let s2 = MenuItem::with_id(app, "s50", "中", true, None::<&str>)?;
-            let s3 = MenuItem::with_id(app, "s70", "大", true, None::<&str>)?;
-            let s4 = MenuItem::with_id(app, "s100", "特大", true, None::<&str>)?;
+            let s1 = MenuItem::with_id(app, "s40", "迷你", true, None::<&str>)?;
+            let s2 = MenuItem::with_id(app, "s50", "小", true, None::<&str>)?;
+            let s3 = MenuItem::with_id(app, "s70", "中", true, None::<&str>)?;
+            let s4 = MenuItem::with_id(app, "s100", "大", true, None::<&str>)?;
             let size = Submenu::with_items(app, "大小", true, &[&s1, &s2, &s3, &s4])?;
             let top = CheckMenuItem::with_id(app, "top", "总在最前", true, true, None::<&str>)?;
             let pass = CheckMenuItem::with_id(app, "pass", "鼠标穿透（不挡点击）", true, false, None::<&str>)?;
@@ -242,10 +242,10 @@ pub fn run() {
                         let _ = w.set_size(LogicalSize::new(BASE_W * k, BASE_H * k));
                     };
                     match e.id.as_ref() {
-                        "s40" => scale(0.45),
-                        "s50" => scale(0.6),
-                        "s70" => scale(0.8),
-                        "s100" => scale(1.0),
+                        "s40" => scale(0.3),
+                        "s50" => scale(0.42),
+                        "s70" => scale(0.6),
+                        "s100" => scale(0.85),
                         "top" => {
                             let _ = w.set_always_on_top(top_c.is_checked().unwrap_or(true));
                         }
