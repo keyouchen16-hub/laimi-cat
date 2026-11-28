@@ -214,7 +214,7 @@ const inv=(c,a)=>(T&&T.core)?T.core.invoke(c,a).catch(e=>{if(c!=="log")L("invoke
 const L=msg=>{try{if(T&&T.core)T.core.invoke("log",{msg:String(msg)}).catch(()=>{})}catch(e){}};
 window.addEventListener("error",e=>L("JS错误: "+e.message+" @"+e.lineno));
 window.addEventListener("unhandledrejection",e=>L("Promise错误: "+(e.reason&&e.reason.message||e.reason)));
-let hiddenSince=0,peeksLeft=Infinity,mischief=true,nextMischief=performance.now()+rndI(35000,90000);
+let hiddenSince=0,peeksLeft=Infinity,mischief=true,idleNeed=rndI(8000,18000);
 function rnd(a,b){return a+Math.random()*(b-a)}
 function rndI(a,b){return Math.round(rnd(a,b))}
 const pick=a=>a[Math.floor(Math.random()*a.length)];
@@ -252,6 +252,7 @@ function peekStyle(){
 async function startPeek(tk){
   L("peek-now tk="+tk+" token="+token+" mode="+mode);
   if(mode!=="hidden"||tk!==token)return;
+  if(Math.random()<0.3){startRun();return}            // 藏着藏着，突然窜出来跑一趟
   const [wa,sf]=await workArea();
   const edge=pick(["bottom","bottom","bottom","left","right","top"]);
   const w=Math.round(PK.W*sf),h=Math.round(PK.H*sf);let rect;
@@ -264,16 +265,16 @@ async function startPeek(tk){
   mode="peek";resize();L("探头 "+edge+" "+sty.st+" "+JSON.stringify(rect));
   await inv("set_rect",rect);await inv("passthrough",{on:false});
 }
-async function endPeek(){
-  mode="hidden";pk=null;hiddenSince=performance.now();clearAll();
+async function backToHiding(){
+  mode="hidden";pk=null;run=null;hiddenSince=performance.now();clearAll();
   await inv("passthrough",{on:true});await park();
-  peeksLeft--;if(peeksLeft<=0){exitHide(false);return}
-  schedule(peeksLeft===Infinity?rnd(12000,80000):rnd(4000,16000));
+  schedule(rnd(5000,22000));
 }
+async function endPeek(){await backToHiding()}
 async function exitHide(caught){
   token++;if(mode==="type")return;L("出来 caught="+caught);mode="type";pk=null;run=null;resize();
   if(typingRect)await inv("set_rect",typingRect);await inv("passthrough",{on:false});
-  if(caught)cat.petT=1;nextMischief=performance.now()+rndI(60000,180000);
+  if(caught)cat.petT=1;lastKeyAt=performance.now();idleNeed=rndI(8000,18000);
 }
 function toLocal(edge,x,y){if(edge==="left")return {x:y,y:PK.H-x};if(edge==="right")return {x:PK.W-y,y:x};if(edge==="top")return {x:PK.W-x,y:PK.H-y};return {x,y}}
 function updatePeek(dt){
@@ -329,8 +330,8 @@ function drawPeek(){
 /* ---- 在屏幕上跑一趟 ---- */
 const RUN={W:230,H:240,K:0.33};          // 窗口（逻辑像素）与猫的缩放
 async function startRun(){
-  if(mode!=="type")return;
-  await saveTypingRect();const [wa,sf]=await workArea();
+  if(mode!=="type"&&mode!=="hidden")return;
+  if(mode==="type")await saveTypingRect();const [wa,sf]=await workArea();
   const w=Math.round(RUN.W*sf),h=Math.round(RUN.H*sf),dir=pick([1,-1]);
   const y=Math.random()<.7?wa.y+wa.h-h:Math.round(wa.y+rnd(.25,.8)*(wa.h-h));
   const x0=dir>0?wa.x-w:wa.x+wa.w,x1=dir>0?wa.x+wa.w:wa.x-w;
@@ -345,7 +346,7 @@ function updateRun(dt){
   else{r.t+=dt;r.hop=1}
   const u=clamp(r.t/r.dur,0,1),x=Math.round(lerp(r.x0,r.x1,u));
   if(x!==r.lastSent){r.lastSent=x;inv("set_pos",{x,y:r.y})}
-  if(u>=1){run=null;L("跑完");exitHide(false);}
+  if(u>=1){run=null;L("跑完");backToHiding();}
 }
 function drawRun(now){
   const r=run,d=window.devicePixelRatio||1;clearAll();if(!r)return;
@@ -364,10 +365,11 @@ function drawRun(now){
 
 /* ---- 调皮：闲着的时候自己去玩 ---- */
 function maybeMischief(now){
+  // 不打字一会儿 → 自己去玩（躲起来偷看 / 满屏乱跑），一打字就回来
   if(!mischief||mode!=="type"||autoOn)return;
-  if(now<nextMischief||now-lastKeyAt<20000){if(now-lastKeyAt<20000&&nextMischief<now+15000)nextMischief=now+rndI(15000,40000);return}
-  nextMischief=now+rndI(90000,300000);
-  if(Math.random()<.45)startRun();else enterHide(rndI(2,4));
+  if(now-lastKeyAt<idleNeed)return;
+  idleNeed=rndI(8000,18000);
+  if(Math.random()<.35)startRun();else enterHide();
 }
 
 /* ================= 主循环 ================= */
@@ -408,7 +410,7 @@ function fromRdev(n){if(/^Kp\d$/.test(n))return "Num"+n.slice(2);if(n==="KpRetur
 const T=window.__TAURI__;
 if(T&&T.event){
   T.event.listen("global-key",e=>{const n=performance.now();lastKeyAt=n;
-    if(mode==="hidden"&&peeksLeft!==Infinity){exitHide(false);return}      // 调皮躲起来时听见你打字，跑回来
+    if(mode!=="type"){exitHide(false);return}      // 一打字就回来
     if(mode==="type")hit(fromRdev(e.payload),n);});
   T.event.listen("toggle-auto",()=>{autoOn=!autoOn});
   T.event.listen("pet",()=>{cat.petT=1});
