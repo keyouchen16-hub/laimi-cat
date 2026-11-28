@@ -121,6 +121,11 @@ fn set_rect(window: tauri::WebviewWindow, x: i32, y: i32, w: u32, h: u32) {
 }
 
 #[tauri::command]
+fn set_pos(window: tauri::WebviewWindow, x: i32, y: i32) {
+    let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+}
+
+#[tauri::command]
 fn work_area(window: tauri::WebviewWindow) -> (Rect, f64) {
     let m = window
         .current_monitor()
@@ -188,7 +193,7 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![get_rect, set_rect, work_area, cursor, passthrough, peek_timer, log])
+        .invoke_handler(tauri::generate_handler![get_rect, set_rect, set_pos, work_area, cursor, passthrough, peek_timer, log])
         .setup(|app| {
             start_key_listener(app.handle().clone());
             start_updater(app.handle().clone());
@@ -200,10 +205,21 @@ pub fn run() {
             let size = Submenu::with_items(app, "大小", true, &[&s1, &s2, &s3, &s4])?;
             let top = CheckMenuItem::with_id(app, "top", "总在最前", true, true, None::<&str>)?;
             let pass = CheckMenuItem::with_id(app, "pass", "鼠标穿透（不挡点击）", true, false, None::<&str>)?;
+            // 第一次运行：默认开机自启
+            if let Ok(dir) = app.path().app_data_dir() {
+                let mark = dir.join("first_run_done");
+                if !mark.exists() {
+                    let _ = std::fs::create_dir_all(&dir);
+                    let _ = app.autolaunch().enable();
+                    let _ = std::fs::write(&mark, b"1");
+                }
+            }
             let auto_on = app.autolaunch().is_enabled().unwrap_or(false);
             let boot = CheckMenuItem::with_id(app, "boot", "开机自动启动", true, auto_on, None::<&str>)?;
             let demo = MenuItem::with_id(app, "auto", "自动打字演示 开/关", true, None::<&str>)?;
             let pet = MenuItem::with_id(app, "pet", "摸摸头", true, None::<&str>)?;
+            let naughty = CheckMenuItem::with_id(app, "naughty", "调皮模式（闲着时自己跑、躲、偷看）", true, true, None::<&str>)?;
+            let runnow = MenuItem::with_id(app, "runnow", "去屏幕上跑一圈", true, None::<&str>)?;
             let show = MenuItem::with_id(app, "show", "出来吧（回到键盘）", true, None::<&str>)?;
             let hide = MenuItem::with_id(app, "hide", "躲猫猫（藏起来偷看你）", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
@@ -212,10 +228,10 @@ pub fn run() {
             let sep2 = PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(
                 app,
-                &[&show, &hide, &sep, &size, &top, &pass, &boot, &sep2, &demo, &pet, &ver, &quit],
+                &[&show, &hide, &runnow, &naughty, &sep, &size, &top, &pass, &boot, &sep2, &demo, &pet, &ver, &quit],
             )?;
 
-            let (top_c, pass_c, boot_c) = (top.clone(), pass.clone(), boot.clone());
+            let (top_c, pass_c, boot_c, naughty_c) = (top.clone(), pass.clone(), boot.clone(), naughty.clone());
             TrayIconBuilder::with_id("main")
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("来咪打字猫")
@@ -243,6 +259,12 @@ pub fn run() {
                             } else {
                                 let _ = al.disable();
                             }
+                        }
+                        "naughty" => {
+                            let _ = app.emit("mischief", naughty_c.is_checked().unwrap_or(true));
+                        }
+                        "runnow" => {
+                            let _ = app.emit("run-now", ());
                         }
                         "auto" => {
                             let _ = app.emit("toggle-auto", ());

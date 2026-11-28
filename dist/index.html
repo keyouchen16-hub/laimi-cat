@@ -50,8 +50,9 @@ function resize(){
 resize();window.addEventListener("resize",resize);
 
 const loadImg=src=>{const im=new Image();im.src=src;return im};
-const catImg=loadImg("typing_cat.png");
-let ready=0;catImg.onload=()=>{ready=2};
+const catImg=loadImg("typing_cat.png"),bodyImg=loadImg("cat_body.png"),tailImg=loadImg("cat_tail.png"),eyesImg=loadImg("eyes_closed.png");
+let ready=0;for(const im of [catImg,bodyImg,tailImg,eyesImg])im.onload=()=>{ready++};
+const READY=4;
 
 const clamp=(v,a,b)=>v<a?a:(v>b?b:v),lerp=(a,b,t)=>a+(b-a)*t;
 const easeOut=t=>1-Math.pow(1-t,3);
@@ -87,7 +88,9 @@ function updateLean(dt){
   const f=1-Math.exp(-dt/90);lean.x+=(tx-lean.x)*f;lean.y+=(ty-lean.y)*f;
 }
 let alt=0;
+let lastKeyAt=performance.now();
 function hit(id,now){
+  lastKeyAt=now;tail.energy=Math.min(1,tail.energy+0.12);
   const k=keyById[id];
   if(!k){alt^=1;const side=alt?"L":"R";const h=keyById[HOME[side]];paws[side].strike(h,now);return}
   paws[k.cx<MID_X?"L":"R"].strike(k,now);
@@ -158,6 +161,48 @@ function drawArm(ctx,side){
 }
 function drawArms(ctx){drawArm(ctx,"L");drawArm(ctx,"R");}
 
+/* ================= 眨眼（真眼皮）/ 尾巴 ================= */
+// 眼睛在 640 原图里的位置：中心 + 半径
+const EYE=[{x:162.5,y:173.5,rx:30,ry:30},{x:247.5,y:183.5,rx:33,ry:30}];
+// close: 0 睁开 → 1 闭上。眼皮从上往下盖：上半部分画"闭眼贴片"，边缘一道暗线
+function drawLids(ctx,close,ox,oy,k){
+  if(close<=0.02)return;
+  for(const e of EYE){
+    const x0=ox+(e.x-e.rx)*k,y0=oy+(e.y-e.ry)*k,w=2*e.rx*k,h=2*e.ry*k;
+    const edge=y0+h*clamp(close*1.05,0,1);
+    ctx.save();ctx.beginPath();ctx.ellipse(ox+e.x*k,oy+e.y*k,e.rx*k,e.ry*k,0,0,Math.PI*2);ctx.clip();
+    ctx.beginPath();ctx.rect(x0-2,y0-2,w+4,edge-y0+2);ctx.clip();
+    ctx.drawImage(eyesImg,e.x-e.rx,e.y-e.ry,2*e.rx,2*e.ry,x0,y0,w,h);
+    ctx.restore();
+    if(close<0.92){ // 眼皮下缘
+      ctx.save();ctx.strokeStyle="rgba(28,18,10,.85)";ctx.lineWidth=Math.max(1.2,3.2*k);ctx.lineCap="round";
+      const half=Math.sqrt(Math.max(0,1-Math.pow((edge-(oy+e.y*k))/(e.ry*k*0.8),2)))*e.rx*k*0.82;
+      ctx.beginPath();ctx.moveTo(ox+e.x*k-half,edge-1);ctx.quadraticCurveTo(ox+e.x*k,edge+3*k,ox+e.x*k+half,edge-1);ctx.stroke();ctx.restore();
+    }
+  }
+}
+function blinkAmount(now){
+  if(window.__freezeBlink!=null)return window.__freezeBlink;
+  let close=0;
+  if(cat.blinkPhase==="close"){const t=Math.min(cat.blink,1);close=t<.45?t/.45:(t<.6?1:1-(t-.6)/.4);
+    if(cat.blink>=1){cat.blinkPhase="open";cat.blinkNext=now+1800+Math.random()*3800;if(Math.random()<.2)cat.blinkNext=now+260;}} // 偶尔连眨两下
+  if(cat.petT>0)close=Math.max(close,1);
+  return close;
+}
+// 尾巴：慢悠悠地摆，打字时更兴奋地甩
+const tail={ang:0,vel:0,energy:0};
+const TAIL_PIVOT={x:455,y:560};
+function updateTail(dt,now){
+  tail.energy=Math.max(0,tail.energy-dt/2600);
+  const target=Math.sin(now/1100)*0.07+Math.sin(now/430)*0.02+tail.energy*Math.sin(now/150)*0.10;
+  tail.vel+=(target-tail.ang)*dt*0.00012*60;tail.vel*=Math.pow(0.86,dt/16);tail.ang+=tail.vel*dt/16;
+}
+function drawTail(ctx,ox,oy,k){
+  const px=ox+TAIL_PIVOT.x*k,py=oy+TAIL_PIVOT.y*k;
+  ctx.save();ctx.translate(px,py);ctx.rotate(-tail.ang);ctx.translate(-px,-py);
+  ctx.drawImage(tailImg,ox,oy,640*k,640*k);ctx.restore();
+}
+
 /* ================= 猫身体 / 键盘 / 特效 ================= */
 function drawBody(ctx,now){
   const br=1+Math.sin(now/1250)*.005,ccx=CAT_X+CAT_SCALE/2,ccy=KB.y;
@@ -165,7 +210,9 @@ function drawBody(ctx,now){
   // 只保留键盘上沿以上的身体 + 右侧尾巴（下半身藏在键盘后面）
   ctx.beginPath();ctx.rect(0,0,900,KB.y+14);ctx.rect(KB.x+KB.w-6,0,900,640);ctx.clip();
   ctx.translate(lean.x,lean.y);ctx.translate(ccx,ccy);ctx.rotate(lean.x*0.0012);ctx.scale(br,br);ctx.translate(-ccx,-ccy);
-  ctx.drawImage(catImg,CAT_X,CAT_Y,CAT_SCALE,CAT_SCALE);
+  drawTail(ctx,CAT_X,CAT_Y,S);
+  ctx.drawImage(bodyImg,CAT_X,CAT_Y,CAT_SCALE,CAT_SCALE);
+  drawLids(ctx,blinkAmount(now),CAT_X,CAT_Y,S);
   ctx.restore();
 }
 const C={kbA:"#5fa595",kbB:"#3f7a6b",keyTop:"#f6ddc0",keyBot:"#e6bf95",keyEdge:"#b98a58",ink:"#6b4526",glow:"#ffb45a"};
@@ -194,84 +241,103 @@ function drawShadows(ctx){
 const sparks=[];
 function burst(x,y){for(let i=0;i<5;i++)sparks.push({x,y,vx:(Math.random()-.5)*2.6,vy:-Math.random()*2.4-.6,r:1+Math.random()*1.6,a:1})}
 const cat={blink:0,blinkNext:2400,blinkPhase:"open",petT:0};
-const EYES=[g2c(149,163),g2c(229,178)];
 function drawBlink(ctx,now){
-  let close=0;
-  if(cat.blinkPhase==="close"){close=Math.sin(Math.min(cat.blink,1)*Math.PI);if(cat.blink>=1){cat.blinkPhase="open";cat.blinkNext=now+1800+Math.random()*3200}}
-  if(cat.petT>0)close=Math.max(close,.85);
-  if(close>.03){EYES.forEach((e,i)=>{const dir=i===0?1:-1;ctx.save();ctx.translate(e.x+lean.x,e.y+lean.y);ctx.rotate(dir*.10);
-    const g=ctx.createLinearGradient(0,-66*S,0,66*S);g.addColorStop(0,"#b99a72");g.addColorStop(.5,"#a98863");g.addColorStop(1,"#c0a079");
-    ctx.fillStyle=g;ctx.beginPath();ctx.ellipse(0,2*S,30*S,27*S,0,0,Math.PI*2);ctx.fill();
-    ctx.strokeStyle="#5a3a22";ctx.lineCap="round";ctx.lineWidth=2.2;ctx.beginPath();ctx.moveTo(-20*S,3*S);ctx.quadraticCurveTo(0,10*S,20*S,3*S);ctx.stroke();
-    ctx.restore();});}
   if(cat.petT>0){const t=1-cat.petT;ctx.fillStyle="rgba(255,255,255,.85)";ctx.strokeStyle="rgba(120,90,60,.5)";ctx.lineWidth=1;
     for(let i=0;i<3;i++){const bx=CAT_X+CAT_SCALE/2-30-i*16,by=CAT_Y+118-t*60-i*10;ctx.beginPath();ctx.arc(bx,by,4+i*1.5,0,Math.PI*2);ctx.fill();ctx.stroke()}}
 }
 
-/* ================= 躲猫猫 ================= */
+/* ================= 躲猫猫 / 乱跑 / 调皮 ================= */
 const PK={W:300,H:210,VIS:142,HS:0.62,SRC:{x:20,y:8,w:370,h:300}};
-let pk=null,typingRect=null,token=0;
+let pk=null,run=null,typingRect=null,token=0;
 const inv=(c,a)=>(T&&T.core)?T.core.invoke(c,a).catch(e=>{if(c!=="log")L("invoke "+c+" 失败: "+e);return null}):Promise.resolve(null);
 const L=msg=>{try{if(T&&T.core)T.core.invoke("log",{msg:String(msg)}).catch(()=>{})}catch(e){}};
 window.addEventListener("error",e=>L("JS错误: "+e.message+" @"+e.lineno));
 window.addEventListener("unhandledrejection",e=>L("Promise错误: "+(e.reason&&e.reason.message||e.reason)));
-let hiddenSince=0;
-const rnd=(a,b)=>a+Math.random()*(b-a);
+let hiddenSince=0,peeksLeft=Infinity,mischief=true,nextMischief=performance.now()+rndI(35000,90000);
+function rnd(a,b){return a+Math.random()*(b-a)}
+function rndI(a,b){return Math.round(rnd(a,b))}
+const pick=a=>a[Math.floor(Math.random()*a.length)];
 const easeInOut=t=>t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2,easeIn=t=>t*t*t;
-function newPeek(edge,rect,sf){return {edge,rect,sf,t:0,phase:"rise",hold:rnd(2800,5600),vis:0,tilt:0,notice:0,
-  blinkAt:rnd(700,1700),blinkT:-1,cur:null,poll:0,sway:Math.random()*6}}
+const EASE={io:easeInOut,out:easeOut,in:easeIn,lin:t=>t};
+async function workArea(){let r=await inv("work_area");
+  if(!r){const d=window.devicePixelRatio||1;r=[{x:0,y:0,w:Math.round(screen.availWidth*d),h:Math.round(screen.availHeight*d)},d];}return r}
 async function park(){await inv("set_rect",{x:-32000,y:-32000,w:10,h:10})}
 function schedule(ms){token++;inv("peek_timer",{ms:Math.round(ms),token})}
-async function enterHide(){
+function clearAll(){for(const c of [ctxB,ctxT]){c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,cvBack.width,cvBack.height)}}
+async function saveTypingRect(){const r=await inv("get_rect");if(r&&r.x>-20000)typingRect=r}
+
+/* ---- 藏起来 ---- */
+async function enterHide(limit){
   if(mode!=="type")return;
-  typingRect=await inv("get_rect");mode="hidden";pk=null;hiddenSince=performance.now();L("藏起来 rect="+JSON.stringify(typingRect));
-  for(const c of [ctxB,ctxT]){c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,cvBack.width,cvBack.height)}
-  await inv("passthrough",{on:true});await park();schedule(rnd(3000,6000));
+  await saveTypingRect();mode="hidden";pk=null;hiddenSince=performance.now();peeksLeft=limit||Infinity;
+  L("藏起来 次数="+peeksLeft+" rect="+JSON.stringify(typingRect));clearAll();
+  await inv("passthrough",{on:true});await park();schedule(rnd(2500,6000));
+}
+// 探头的几种方式：每段 {d 毫秒, vis 头露出比例, paw 爪子露出, wave 挥爪, ease}
+function peekStyle(){
+  const st=pick(["slow","slow","ears","pop","paw","tilt","double"]);
+  let segs;
+  if(st==="slow")segs=[{d:rnd(1100,1900),vis:1,paw:1}];
+  else if(st==="ears")segs=[{d:900,vis:.4,paw:0},{d:rnd(700,1600),vis:.4,paw:0},{d:600,vis:1,paw:1}];
+  else if(st==="pop")segs=[{d:160,vis:1,paw:0,ease:"out"},{d:rnd(250,500),vis:1,paw:0},{d:130,vis:0,paw:0,ease:"in"},{d:rnd(600,1400),vis:0,paw:0},{d:1000,vis:1,paw:1}];
+  else if(st==="paw")segs=[{d:450,vis:0,paw:1},{d:rnd(1100,1800),vis:0,paw:1,wave:1},{d:1000,vis:1,paw:1}];
+  else if(st==="tilt")segs=[{d:1500,vis:.82,paw:0}];
+  else segs=[{d:1000,vis:1,paw:1},{d:rnd(600,1200),vis:1,paw:1},{d:300,vis:.35,paw:.5},{d:rnd(400,900),vis:.35,paw:.5},{d:350,vis:1,paw:1}];
+  const last=segs[segs.length-1];
+  segs.push({d:rnd(1200,8000),vis:last.vis,paw:last.paw,hold:1,wave:Math.random()<.15});   // 看你多久：随机
+  segs.push({d:rnd(170,320),vis:0,paw:0,ease:"in",duck:1});
+  return {st,segs,baseTilt:st==="tilt"?pick([-1,1])*rnd(.28,.4):pick([-1,1])*rnd(0,.08)};
 }
 async function startPeek(tk){
   L("peek-now tk="+tk+" token="+token+" mode="+mode);
   if(mode!=="hidden"||tk!==token)return;
-  let r=await inv("work_area");
-  if(!r){const d=window.devicePixelRatio||1;r=[{x:0,y:0,w:Math.round(screen.availWidth*d),h:Math.round(screen.availHeight*d)},d];}
-  const wa=r[0],sf=r[1];
-  const edge=["bottom","bottom","bottom","left","right"][Math.floor(Math.random()*5)];
+  const [wa,sf]=await workArea();
+  const edge=pick(["bottom","bottom","bottom","left","right","top"]);
   const w=Math.round(PK.W*sf),h=Math.round(PK.H*sf);let rect;
   if(edge==="bottom")rect={x:Math.round(wa.x+rnd(.06,.94)*(wa.w-w)),y:wa.y+wa.h-h,w,h};
+  else if(edge==="top")rect={x:Math.round(wa.x+rnd(.06,.94)*(wa.w-w)),y:wa.y,w,h};
   else if(edge==="left")rect={x:wa.x,y:Math.round(wa.y+rnd(.12,.88)*(wa.h-w)),w:h,h:w};
   else rect={x:wa.x+wa.w-h,y:Math.round(wa.y+rnd(.12,.88)*(wa.h-w)),w:h,h:w};
-  pk=newPeek(edge,rect,sf);mode="peek";resize();L("探头 "+edge+" "+JSON.stringify(rect)+" 工作区="+JSON.stringify(wa)+" 缩放="+sf);
+  const sty=peekStyle();
+  pk={edge,rect,sf,...sty,si:0,st0:0,t:0,vis:0,paw:0,fromV:0,fromP:0,tilt:0,notice:0,blinkAt:rnd(600,1600),blinkT:-1,cur:null,poll:0,sway:Math.random()*6,wave:0};
+  mode="peek";resize();L("探头 "+edge+" "+sty.st+" "+JSON.stringify(rect));
   await inv("set_rect",rect);await inv("passthrough",{on:false});
 }
-async function endPeek(){mode="hidden";pk=null;await inv("passthrough",{on:true});await park();schedule(rnd(15000,75000))}
-async function exitHide(caught){
-  token++;if(mode==="type")return;L("出来 caught="+caught);mode="type";pk=null;resize();
-  if(typingRect)await inv("set_rect",typingRect);await inv("passthrough",{on:false});
-  if(caught)cat.petT=1;
+async function endPeek(){
+  mode="hidden";pk=null;hiddenSince=performance.now();clearAll();
+  await inv("passthrough",{on:true});await park();
+  peeksLeft--;if(peeksLeft<=0){exitHide(false);return}
+  schedule(peeksLeft===Infinity?rnd(12000,80000):rnd(4000,16000));
 }
-function toLocal(edge,x,y){if(edge==="left")return {x:y,y:PK.H-x};if(edge==="right")return {x:PK.W-y,y:x};return {x,y}}
+async function exitHide(caught){
+  token++;if(mode==="type")return;L("出来 caught="+caught);mode="type";pk=null;run=null;resize();
+  if(typingRect)await inv("set_rect",typingRect);await inv("passthrough",{on:false});
+  if(caught)cat.petT=1;nextMischief=performance.now()+rndI(60000,180000);
+}
+function toLocal(edge,x,y){if(edge==="left")return {x:y,y:PK.H-x};if(edge==="right")return {x:PK.W-y,y:x};if(edge==="top")return {x:PK.W-x,y:PK.H-y};return {x,y}}
 function updatePeek(dt){
   const p=pk;p.t+=dt;
-  if(p.phase==="rise"){p.vis=PK.VIS*easeInOut(clamp(p.t/1300,0,1));if(p.t>1300){p.phase="hold";p.t=0}}
-  else if(p.phase==="hold"){p.vis=PK.VIS+Math.sin(p.t/520)*2.2;if(p.t>p.hold||p.notice>600){p.phase="duck";p.t=0}}
-  else if(p.phase==="duck"){p.vis=PK.VIS*(1-easeIn(clamp(p.t/230,0,1)));if(p.t>260){p.phase="gone";if(!p.fake)endPeek();return}}
+  let seg=p.segs[p.si];
+  if(p.notice>550&&!seg.duck){p.fromV=p.vis;p.fromP=p.paw;p.si=p.segs.length-1;p.st0=p.t;seg=p.segs[p.si];seg.d=150;}  // 被发现：嗖地缩回
+  let u=clamp((p.t-p.st0)/seg.d,0,1);const e=(EASE[seg.ease||"io"])(u);
+  p.vis=lerp(p.fromV,seg.vis,e)*PK.VIS+(seg.hold?Math.sin(p.t/520)*2.2:0);p.paw=lerp(p.fromP,seg.paw,e);
+  p.wave=seg.wave?1:Math.max(0,p.wave-dt/300);
+  if(u>=1){
+    if(seg.duck){p.phase="gone";if(!p.fake)endPeek();return}
+    p.fromV=seg.vis;p.fromP=seg.paw;p.si++;p.st0=p.t;
+  }
+  p.phase=seg.hold?"hold":"move";
   if(!p.fake){p.poll+=dt;if(p.poll>90){p.poll=0;inv("cursor").then(c=>{if(pk===p&&c)p.cur=c})}}
-  let tgt=Math.sin((p.t+p.sway*1000)/900)*.05;        // 没有光标信息时轻轻晃脑袋
+  let tgt=p.baseTilt+Math.sin((p.t+p.sway*1000)/900)*.05;
   if(p.cur){
-    const L=p.fake?{x:p.cur[0],y:p.cur[1]}:toLocal(p.edge,(p.cur[0]-p.rect.x)/p.sf,(p.cur[1]-p.rect.y)/p.sf);
-    const hx=PK.W/2,hy=PK.H-p.vis+95,dx=L.x-hx,dy=L.y-hy,d=Math.hypot(dx,dy);
-    tgt=clamp(Math.atan2(dx,Math.max(60,-dy+200))*0.55,-.24,.24);   // 歪头看向鼠标
-    if(d<170&&p.phase==="hold")p.notice+=dt;else p.notice=Math.max(0,p.notice-dt*.5);
+    const Lc=p.fake?{x:p.cur[0],y:p.cur[1]}:toLocal(p.edge,(p.cur[0]-p.rect.x)/p.sf,(p.cur[1]-p.rect.y)/p.sf);
+    const hx=PK.W/2,hy=PK.H-p.vis+95,dx=Lc.x-hx,dy=Lc.y-hy,dd=Math.hypot(dx,dy);
+    tgt=p.baseTilt*.5+clamp(Math.atan2(dx,Math.max(60,-dy+200))*0.55,-.26,.26);
+    if(dd<170&&p.vis>PK.VIS*.6)p.notice+=dt;else p.notice=Math.max(0,p.notice-dt*.5);
   }
   p.tilt+=(tgt-p.tilt)*(1-Math.exp(-dt/220));
-  if(p.blinkT<0&&p.t>p.blinkAt&&p.phase==="hold"){p.blinkT=0}
-  if(p.blinkT>=0){p.blinkT+=dt/170;if(p.blinkT>=1){p.blinkT=-1;p.blinkAt=p.t+rnd(1400,3200)}}
-}
-function lid(ctx,x,y,dir,k,close){
-  ctx.save();ctx.translate(x,y);ctx.rotate(dir*.10);
-  const g=ctx.createLinearGradient(0,-30*k,0,30*k);g.addColorStop(0,"#b99a72");g.addColorStop(.5,"#a98863");g.addColorStop(1,"#c0a079");
-  ctx.fillStyle=g;ctx.beginPath();ctx.ellipse(0,2*k,30*k,27*k,0,0,Math.PI*2);ctx.fill();
-  if(close>.6){ctx.strokeStyle="#5a3a22";ctx.lineCap="round";ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(-20*k,3*k);ctx.quadraticCurveTo(0,10*k,20*k,3*k);ctx.stroke();}
-  ctx.restore();
+  if(p.blinkT<0&&p.t>p.blinkAt&&p.vis>PK.VIS*.7){p.blinkT=0}
+  if(p.blinkT>=0){p.blinkT+=dt/180;if(p.blinkT>=1){p.blinkT=-1;p.blinkAt=p.t+rnd(1300,3600)}}
 }
 function edgePaw(ctx,x,y,rot){
   ctx.save();ctx.translate(x,y);ctx.rotate(rot);
@@ -281,23 +347,66 @@ function edgePaw(ctx,x,y,rot){
   ctx.lineWidth=1.8;ctx.beginPath();for(const xx of [-6,0,6]){ctx.moveTo(xx,-17*Math.sqrt(1-(xx/15)**2)+.5);ctx.lineTo(xx*.8,-9)}ctx.stroke();
   ctx.restore();
 }
+function blinkCurve(t){return t<.45?t/.45:(t<.6?1:1-(t-.6)/.4)}
 function drawPeek(){
-  const p=pk,d=window.devicePixelRatio||1;
-  for(const c of [ctxB,ctxT]){c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,cvBack.width,cvBack.height)}
+  const p=pk,d=window.devicePixelRatio||1;clearAll();
   if(p.phase==="gone")return;
-  const m=p.edge==="left"?[0,1,-1,0,PK.H,0]:p.edge==="right"?[0,-1,1,0,0,PK.W]:[1,0,0,1,0,0];
+  const m=p.edge==="left"?[0,1,-1,0,PK.H,0]:p.edge==="right"?[0,-1,1,0,0,PK.W]:p.edge==="top"?[-1,0,0,-1,PK.W,PK.H]:[1,0,0,1,0,0];
   const ctx=ctxB;ctx.setTransform(m[0]*d,m[1]*d,m[2]*d,m[3]*d,m[4]*d,m[5]*d);
   const {HS,SRC}=PK,hw=SRC.w*HS,hh=SRC.h*HS,x0=PK.W/2-hw/2,top=PK.H-p.vis;
   ctx.save();ctx.beginPath();ctx.rect(0,0,PK.W,PK.H);ctx.clip();
   const px=PK.W/2,py=top+hh*0.9;
   ctx.translate(px,py);ctx.rotate(p.tilt);ctx.translate(-px,-py);
   ctx.drawImage(catImg,SRC.x,SRC.y,SRC.w,SRC.h,x0,top,hw,hh);
-  let close=p.blinkT>=0?Math.sin(p.blinkT*Math.PI):0;
-  if(close>.45){[[149,163,1],[229,178,-1]].forEach(([ex,ey,dir])=>lid(ctx,x0+(ex-SRC.x)*HS,top+(ey-SRC.y)*HS,dir,HS,1))}
+  drawLids(ctx,p.blinkT>=0?blinkCurve(p.blinkT):0,x0-SRC.x*HS,top-SRC.y*HS,HS);
   ctx.restore();
-  // 扒着屏幕边的两只爪子
-  const pv=clamp((p.vis-50)/50,0,1);
-  if(pv>0){const yy=PK.H+16-pv*30;edgePaw(ctx,PK.W/2-70,yy+p.tilt*30,-.12);edgePaw(ctx,PK.W/2+70,yy-p.tilt*30,.12)}
+  // 扒着屏幕边的爪子（可以单独先伸出来挥一挥）
+  if(p.paw>0.01){const yy=PK.H+16-p.paw*30,w=p.wave*Math.abs(Math.sin(p.t/130))*14;
+    edgePaw(ctx,PK.W/2-70,yy+p.tilt*30,-.12);edgePaw(ctx,PK.W/2+70,yy-p.tilt*30-w,.12+w*.02)}
+}
+
+/* ---- 在屏幕上跑一趟 ---- */
+const RUN={W:230,H:240,K:0.33};          // 窗口（逻辑像素）与猫的缩放
+async function startRun(){
+  if(mode!=="type")return;
+  await saveTypingRect();const [wa,sf]=await workArea();
+  const w=Math.round(RUN.W*sf),h=Math.round(RUN.H*sf),dir=pick([1,-1]);
+  const y=Math.random()<.7?wa.y+wa.h-h:Math.round(wa.y+rnd(.25,.8)*(wa.h-h));
+  const x0=dir>0?wa.x-w:wa.x+wa.w,x1=dir>0?wa.x+wa.w:wa.x-w;
+  const speed=rnd(700,1100)*sf;           // 物理像素/秒
+  run={x0,x1,y,w,h,dir,sf,t:0,dur:Math.abs(x1-x0)/speed*1000,stopAt:Math.random()<.6?rnd(.3,.7):-1,stopDur:rnd(1200,3000),stopped:0,hop:0,dust:[],lastSent:-1};
+  mode="run";token++;clearAll();resize();L("乱跑 dir="+dir);
+  await inv("set_rect",{x:Math.round(x0),y,w,h});await inv("passthrough",{on:false});
+}
+function updateRun(dt){
+  const r=run;
+  if(r.stopAt>=0&&r.stopped<r.stopDur&&r.t/r.dur>=r.stopAt){r.stopped+=dt;r.hop=Math.max(0,r.hop-dt/120)}   // 停下来看你一眼
+  else{r.t+=dt;r.hop=1}
+  const u=clamp(r.t/r.dur,0,1),x=Math.round(lerp(r.x0,r.x1,u));
+  if(x!==r.lastSent){r.lastSent=x;inv("set_pos",{x,y:r.y})}
+  if(u>=1){run=null;L("跑完");exitHide(false);}
+}
+function drawRun(now){
+  const r=run,d=window.devicePixelRatio||1;clearAll();if(!r)return;
+  const ctx=ctxB;ctx.setTransform(d,0,0,d,0,0);
+  const ph=(r.t/1000)*3.6*Math.PI,air=Math.abs(Math.sin(ph))*r.hop,land=1-air;
+  const K=RUN.K,cw=640*K,baseY=RUN.H-8;
+  // 影子
+  ctx.fillStyle="rgba(0,0,0,"+(0.18-air*0.08)+")";ctx.beginPath();ctx.ellipse(RUN.W/2,baseY,70-air*18,8,0,0,Math.PI*2);ctx.fill();
+  ctx.save();
+  const sy=1-0.08*land*r.hop+0.04*air,sx=1+0.06*land*r.hop;
+  ctx.translate(RUN.W/2,baseY-air*34);ctx.rotate(r.dir*0.07*r.hop);ctx.scale(sx*(r.dir>0?-1:1),sy);
+  const ox=-cw/2-12*K*(r.dir>0?-1:1)*0,oy=-cw+20*K;
+  drawTail(ctx,ox,oy,K);ctx.drawImage(bodyImg,ox,oy,cw,cw);drawLids(ctx,r.hop<.5?blinkAmount(now):0,ox,oy,K);
+  ctx.restore();
+}
+
+/* ---- 调皮：闲着的时候自己去玩 ---- */
+function maybeMischief(now){
+  if(!mischief||mode!=="type"||autoOn)return;
+  if(now<nextMischief||now-lastKeyAt<20000){if(now-lastKeyAt<20000&&nextMischief<now+15000)nextMischief=now+rndI(15000,40000);return}
+  nextMischief=now+rndI(90000,300000);
+  if(Math.random()<.45)startRun();else enterHide(rndI(2,4));
 }
 
 /* ================= 主循环 ================= */
@@ -309,15 +418,17 @@ function tick(now){
 }
 function tickInner(now){
   const dt=Math.min(now-last,50);last=now;
-  if(ready>=2&&mode!=="type"){
+  if(ready>=READY&&mode!=="type"){
     if(mode==="peek"&&pk){updatePeek(dt);if(pk)drawPeek();}
-  }else if(ready>=2){
+    else if(mode==="run"&&run){updateTail(dt,now);tail.energy=.6;updateRun(dt);if(run)drawRun(now);}
+  }else if(ready>=READY){
+    maybeMischief(now);
     if(autoOn){autoT+=dt;if(autoT>170){autoT=0;hit(DEMO[di++%DEMO.length],now)}}
     if(cat.blinkPhase==="open"&&now>cat.blinkNext){cat.blinkPhase="close";cat.blink=0}
     if(cat.blinkPhase==="close")cat.blink+=dt/160;
     if(cat.petT>0)cat.petT=Math.max(0,cat.petT-dt/1400);
     for(const k of keys){k.down=Math.max(0,k.down-dt/80);k.glow=Math.max(k.down,k.glow-dt/400)}
-    paws.L.update(dt,now);paws.R.update(dt,now);updateLean(dt);
+    paws.L.update(dt,now);paws.R.update(dt,now);updateLean(dt);updateTail(dt,now);
     for(const c of [ctxB,ctxT]){c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,cvBack.width,cvBack.height);c.setTransform(DPR,0,0,DPR,-VIEW.x*DPR,-VIEW.y*DPR);}
     drawBody(ctxB,now);drawKeyboard(ctxB);drawShadows(ctxB);
     drawArms(ctxT);
@@ -335,23 +446,30 @@ function fromRdev(n){if(/^Kp\d$/.test(n))return "Num"+n.slice(2);if(n==="KpRetur
   if(n==="Unknown(93)")return "Menu";if(n==="IntlBackslash")return "BackSlash";return n}
 const T=window.__TAURI__;
 if(T&&T.event){
-  T.event.listen("global-key",e=>hit(fromRdev(e.payload),performance.now()));
+  T.event.listen("global-key",e=>{const n=performance.now();lastKeyAt=n;
+    if(mode==="hidden"&&peeksLeft!==Infinity){exitHide(false);return}      // 调皮躲起来时听见你打字，跑回来
+    if(mode==="type")hit(fromRdev(e.payload),n);});
   T.event.listen("toggle-auto",()=>{autoOn=!autoOn});
   T.event.listen("pet",()=>{cat.petT=1});
   T.event.listen("enter-hide",()=>enterHide());
+  T.event.listen("run-now",()=>startRun());
+  T.event.listen("mischief",e=>{mischief=!!e.payload;L("调皮="+mischief)});
   T.event.listen("exit-hide",()=>exitHide(false));
   T.event.listen("peek-now",e=>startPeek(e.payload));
 }else{
   window.addEventListener("keydown",e=>{if(e.repeat)return;e.preventDefault();hit(fromCode(e.code),performance.now())});
   window.__laimi={hit,paws,keyById,setAuto:v=>autoOn=v,
-    testPeek:(edge,t,cur)=>{mode="peek";const w=edge==="bottom"?PK.W:PK.H,h=edge==="bottom"?PK.H:PK.W;
-      pk=newPeek(edge,{x:0,y:0,w,h},1);pk.phase="hold";pk.t=0;pk.vis=PK.VIS;pk.cur=cur||null;pk.fake=1;resize();}};
+    testPeek:(edge,style,t)=>{mode="peek";const side=edge==="left"||edge==="right";
+      let sty;do{sty=peekStyle()}while(style&&sty.st!==style);
+      pk={edge,rect:{x:0,y:0,w:side?PK.H:PK.W,h:side?PK.W:PK.H},sf:1,...sty,si:0,st0:0,t:0,vis:0,paw:0,fromV:0,fromP:0,tilt:0,notice:0,blinkAt:1e9,blinkT:-1,cur:null,poll:0,sway:0,wave:0,fake:1};
+      for(let i=0;i<(t||4000)/16;i++)updatePeek(16);resize();},
+    testRun:(t)=>{mode="run";run={x0:0,x1:1000,y:0,w:RUN.W,h:RUN.H,dir:1,sf:1,t:t||300,dur:1e9,stopAt:-1,stopDur:0,stopped:0,hop:1,dust:[],lastSent:-1};resize();}};
 }
 const HEAD={x0:CAT_X+95*S,y0:CAT_Y+30*S,x1:CAT_X+355*S,y1:CAT_Y+280*S};
 let lastDown=0;
 cvTop.addEventListener("mousedown",e=>{
   if(e.button!==0)return;
-  if(mode==="peek"){exitHide(true);return}           // 抓到了！
+  if(mode==="peek"||mode==="run"){exitHide(true);return}           // 抓到了！
   const r=cvTop.getBoundingClientRect();
   const x=VIEW.x+(e.clientX-r.left)/r.width*VIEW.w,y=VIEW.y+(e.clientY-r.top)/r.height*VIEW.h;
   if(x>HEAD.x0&&x<HEAD.x1&&y>HEAD.y0&&y<HEAD.y1){cat.petT=1;return}
@@ -360,7 +478,7 @@ cvTop.addEventListener("mousedown",e=>{
 });
 cvTop.addEventListener("contextmenu",e=>e.preventDefault());
 // 保险：藏着超过 3 分钟还没探头，就自己出来；启动时窗口若在屏幕外，挪回右下角
-setInterval(()=>{if(mode==="hidden"&&performance.now()-hiddenSince>180000&&!pk){L("看门狗：自动出来");exitHide(false)}},5000);
+setInterval(()=>{if(mode==="hidden"&&performance.now()-hiddenSince>150000&&!pk){L("看门狗：自动出来");exitHide(false)}},5000);
 (async()=>{
   if(!(T&&T.core))return;
   L("启动 v"+((T.app&&await T.app.getVersion().catch(()=>"?"))||"?"));
