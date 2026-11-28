@@ -8,7 +8,7 @@ use tauri::{
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 const BASE_W: f64 = 620.0;
-const BASE_H: f64 = 570.0;
+const BASE_H: f64 = 540.0;
 
 fn start_key_listener(app: tauri::AppHandle) {
     std::thread::spawn(move || {

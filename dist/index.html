@@ -8,14 +8,12 @@ canvas{position:fixed;left:0;top:0;display:block;width:100vw;height:100vh}#top{c
 "use strict";
 /* ================= 布局 ================= */
 // 画布坐标系 900×640；窗口只显示 VIEW 区域
-const VIEW={x:210,y:24,w:620,h:570};
+const VIEW={x:236,y:24,w:620,h:540};
 const CAT_SCALE=560,S=CAT_SCALE/640,CAT_X=280,CAT_Y=20;
 const g2c=(px,py)=>({x:CAT_X+px*S,y:CAT_Y+py*S});
 const AS=0.72;                 // 手臂贴图缩放（相对猫图）
-const CAT_X0=280;
-const YCUT=468;                               // 键盘上沿对应原图的 y（前腿从这里往下画在键盘上面）
-const LEG={L:{pivot:{x:165,y:470},paw:{x:105,y:548}},R:{pivot:{x:228,y:470},paw:{x:218,y:578}}};
-const MID_X=CAT_X+(LEG.L.paw.x+LEG.R.paw.x)/2*S;
+const ROOT={L:g2c(150,392),R:g2c(250,392)};  // 前臂从胸前、键盘后沿伸出
+const MID_X=(ROOT.L.x+ROOT.R.x)/2;
 
 /* 完整 87 键（TKL），先按正常朝向排，再整体旋转 180° 让键帽朝猫 */
 const U=21,KPAD=10;
@@ -28,7 +26,7 @@ const LAYOUT=[ // [id,label,宽u] ; id=null 表示空隙
  [["ControlLeft","Ctrl",1.25],["MetaLeft","Win",1.25],["Alt","Alt",1.25],["Space","",6.25],["AltGr","Alt",1.25],["MetaRight","Win",1.25],["Menu","Menu",1.25],["ControlRight","Ctrl",1.25],[null,"",.5],["LeftArrow","←",1],["DownArrow","↓",1],["RightArrow","→",1]]
 ];
 const ROW_Y=[0,1.5,2.5,3.5,4.5,5.5],TOT_W=18.5,TOT_H=6.5;
-const KB={w:TOT_W*U+KPAD*2,h:TOT_H*U+KPAD*2};KB.x=MID_X-KB.w/2;KB.y=CAT_Y+YCUT*S;
+const KB={w:TOT_W*U+KPAD*2,h:TOT_H*U+KPAD*2};KB.x=MID_X-KB.w/2;KB.y=ROOT.L.y+30;
 const keys=[],keyById={};
 LAYOUT.forEach((row,ri)=>{let xu=0;row.forEach(([id,label,w])=>{
   if(id){
@@ -52,9 +50,9 @@ function resize(){
 resize();window.addEventListener("resize",resize);
 
 const loadImg=src=>{const im=new Image();im.src=src;return im};
-const catImg=loadImg("typing_cat.png"),bodyImg=loadImg("cat_body.png"),tailImg=loadImg("cat_tail.png"),eyesImg=loadImg("eyes_closed.png"),legLImg=loadImg("leg_L.png"),legRImg=loadImg("leg_R.png");
-let ready=0;for(const im of [catImg,bodyImg,tailImg,eyesImg,legLImg,legRImg])im.onload=()=>{ready++};
-const READY=6;
+const catImg=loadImg("typing_cat.png"),bodyImg=loadImg("cat_body.png"),tailImg=loadImg("cat_tail.png"),eyesImg=loadImg("eyes_closed.png");
+let ready=0;for(const im of [catImg,bodyImg,tailImg,eyesImg])im.onload=()=>{ready++};
+const READY=4;
 
 const clamp=(v,a,b)=>v<a?a:(v>b?b:v),lerp=(a,b,t)=>a+(b-a)*t;
 const easeOut=t=>1-Math.pow(1-t,3);
@@ -62,34 +60,43 @@ function rr(ctx,x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w
 
 /* ================= 爪子状态 ================= */
 class Paw{
-  constructor(side){this.side=side;this.t=1e9;this.key=null;this.lift=0;this.press=0;this.slam=false;this.rot=0}
-  strike(k,now){this.key=k;this.t=0;this.slam=(k.id==="Return");this.key.hit=0}
+  constructor(side){this.side=side;const h=keyById[HOME[side]];this.pos={x:h.cx,y:h.cy};this.target={...this.pos};
+    this.t=1e9;this.key=null;this.last=-1e9;this.lift=0;this.press=0;this.slam=false}
+  strike(k,now){this.key=k;this.target={x:k.cx,y:k.cy};this.t=0;this.last=now;this.slam=(k.id==="Return");k.hit=0}
   update(dt,now){
+    if(now-this.last>900){const h=keyById[HOME[this.side]];this.target={x:h.cx,y:h.cy};}
+    const f=1-Math.exp(-dt/(this.t<90?28:60));
+    this.pos.x+=(this.target.x-this.pos.x)*f;this.pos.y+=(this.target.y-this.pos.y)*f;
     this.t+=dt;const t=this.t;
-    if(this.slam){                               // 回车：高高抡起 → 狠狠砸下
-      if(t<170){const u=easeOut(t/170);this.lift=u*3.6;this.rot=u;this.press=0}
-      else if(t<225){const u=(t-170)/55;this.lift=3.6*(1-u*u);this.rot=1-u;this.press=u}
-      else if(t<380){this.lift=0;this.rot=0;this.press=1}
+    if(this.slam){                                // 回车：高高抡起 → 狠狠砸下
+      if(t<170){this.lift=easeOut(t/170)*3.2;this.press=0}
+      else if(t<225){const u=(t-170)/55;this.lift=3.2*(1-u*u);this.press=u}
+      else if(t<380){this.lift=0;this.press=1}
       else if(t<560){this.lift=0;this.press=1-(t-380)/180}
       else{this.lift=0;this.press=0;this.slam=false}
       if(this.key&&t>=222&&t<400){this.key.down=1;if(!this.key.hit){this.key.hit=1;impact(this.key)}}
-    }else{                                        // 普通按键：小抬一下按下去
-      if(t<60){this.lift=easeOut(t/60);this.press=0}
-      else if(t<95){this.lift=1-(t-60)/35;this.press=(t-60)/35}
-      else if(t<160){this.lift=0;this.press=1}
-      else if(t<250){this.lift=0;this.press=1-(t-160)/90}
+    }else{                                         // 抬起→落下→按住→松开
+      if(t<70){this.lift=easeOut(t/70);this.press=0}
+      else if(t<105){this.lift=1-(t-70)/35;this.press=(t-70)/35}
+      else if(t<170){this.lift=0;this.press=1}
+      else if(t<260){this.lift=0;this.press=1-(t-170)/90}
       else{this.lift=0;this.press=0}
-      this.rot=0;
-      if(this.key&&t>=88&&t<170){this.key.down=1;if(!this.key.hit){this.key.hit=1;burst(this.key.cx,this.key.cy,5)}}
+      if(this.key&&t>=95&&t<180){this.key.down=1;if(!this.key.hit){this.key.hit=1;burst(this.key.cx,this.key.cy,5)}}
     }
   }
 }
 const paws={L:new Paw("L"),R:new Paw("R")};
-// 砸回车的震动：整只猫和键盘一起抖，身体往下一沉
 const fx={shake:0,dip:0};
 function impact(k){fx.shake=1;fx.dip=1;burst(k.cx,k.cy,16,2.2);tail.energy=1;}
+// 身体随伸手方向前倾 + 砸回车时一沉
 const lean={x:0,y:0};
-function updateLean(dt){fx.shake=Math.max(0,fx.shake-dt/260);fx.dip=Math.sign(fx.dip)*Math.max(0,Math.abs(fx.dip)-dt/320);lean.x=0;lean.y=fx.dip*4;}
+function updateLean(dt){
+  fx.shake=Math.max(0,fx.shake-dt/260);fx.dip=Math.sign(fx.dip)*Math.max(0,Math.abs(fx.dip)-dt/320);
+  let tx=0,ty=0;
+  for(const s of ["L","R"]){const h=keyById[HOME[s]],p=paws[s];tx+=(p.pos.x-h.cx)*0.36;ty+=(p.pos.y-h.cy)*0.12;}
+  tx=clamp(tx,-52,52);ty=clamp(ty,-6,12);
+  const f=1-Math.exp(-dt/90);lean.x+=(tx-lean.x)*f;lean.y+=(ty+fx.dip*4-lean.y)*f;
+}
 let alt=0;
 let lastKeyAt=performance.now();
 function hit(id,now){
@@ -99,28 +106,70 @@ function hit(id,now){
   paws[k.cx<MID_X?"L":"R"].strike(k,now);
 }
 
-/* ================= 前爪（原画切出来，只做抬起/按下） ================= */
-const FUR={paw:"#c2a47c",line:"#1d140c"};
-function drawLeg(ctx,side){
-  const p=paws[side],img=side==="L"?legLImg:legRImg,cfg=LEG[side];
-  const pv=g2c(cfg.pivot.x,cfg.pivot.y),pc=g2c(cfg.paw.x,cfg.paw.y);
-  const up=p.lift*11,pr=p.press;
+/* ================= 手臂（矢量绘制，配合原图描边画风） ================= */
+const FUR={base:"#9a7a5a",light:"#b8996f",paw:"#c2a47c",stripe:"#3a2a1c",line:"#1d140c"};
+const SHOULDER={L:g2c(150,396),R:g2c(252,398)};
+function ik(S0,T,side){
+  let dx=T.x-S0.x,dy=T.y-S0.y,d=Math.hypot(dx,dy)||1;
+  const BONE=Math.max(d*0.512,20);           // 手臂从胸口伸出，长度随距离变化，只留轻微肘弯
+  const dd=Math.min(d,BONE*2-1);
+  const a=Math.acos(clamp(dd/(2*BONE),-1,1));
+  const base=Math.atan2(dy,dx),sgn=side==="L"?1:-1;   // 肘部朝外
+  const ang=base+sgn*a;
+  return {E:{x:S0.x+Math.cos(ang)*BONE,y:S0.y+Math.sin(ang)*BONE},W:{x:S0.x+dx/d*dd,y:S0.y+dy/d*dd}};
+}
+function armCurve(S0,E,W,n){
+  const C={x:2*E.x-(S0.x+W.x)/2,y:2*E.y-(S0.y+W.y)/2};const pts=[];
+  for(let i=0;i<=n;i++){const t=i/n,u=1-t;
+    const x=u*u*S0.x+2*u*t*C.x+t*t*W.x,y=u*u*S0.y+2*u*t*C.y+t*t*W.y;
+    let tx=2*u*(C.x-S0.x)+2*t*(W.x-C.x),ty=2*u*(C.y-S0.y)+2*t*(W.y-C.y);const l=Math.hypot(tx,ty)||1;
+    pts.push({x,y,tx:tx/l,ty:ty/l,t});}
+  return pts;
+}
+function drawArm(ctx,side){
+  const p=paws[side],lift=p.lift,pr=p.press;
+  const S0={x:SHOULDER[side].x+lean.x,y:SHOULDER[side].y+lean.y};
+  const PC={x:p.pos.x,y:p.pos.y-lift*10+pr*1.5};            // 爪心
+  let dx=PC.x-S0.x,dy=PC.y-S0.y;const dl=Math.hypot(dx,dy)||1;dx/=dl;dy/=dl;
+  const WR={x:PC.x-dx*13,y:PC.y-dy*13};                     // 手腕
+  const {E,W}=ik(S0,WR,side);
+  const pts=armCurve(S0,E,W,22);
+  const wAt=t=>lerp(19,15,t);                               // 半宽：肩粗腕细
+  const Lp=[],Rp=[];
+  for(const q of pts){const w=wAt(q.t);Lp.push({x:q.x-q.ty*w,y:q.y+q.tx*w});Rp.push({x:q.x+q.ty*w,y:q.y-q.tx*w});}
+  const poly=()=>{ctx.beginPath();ctx.moveTo(Lp[0].x,Lp[0].y);for(const v of Lp)ctx.lineTo(v.x,v.y);for(let i=Rp.length-1;i>=0;i--)ctx.lineTo(Rp[i].x,Rp[i].y);ctx.closePath();};
   ctx.save();
-  ctx.translate(lean.x,lean.y);
-  // 抬起：往上 + 稍微变大（离屏幕更近）；回车抡起时往外翻一点
-  ctx.translate(0,-up+pr*2.5);
-  ctx.translate(pc.x,pc.y);ctx.scale(1+p.lift*0.035,(1+p.lift*0.035)*(1-pr*0.05));
-  ctx.rotate((side==="L"?-1:1)*p.rot*0.16);ctx.translate(-pc.x,-pc.y);
-  ctx.drawImage(img,CAT_X,CAT_Y,CAT_SCALE,CAT_SCALE);
+  // 手臂主体
+  const len=Math.hypot(W.x-S0.x,W.y-S0.y)||1,f0=clamp(14/len,0,.5);
+  poly();const g=ctx.createLinearGradient(S0.x,S0.y,W.x,W.y);g.addColorStop(0,"rgba(154,122,90,0)");g.addColorStop(f0,FUR.base);g.addColorStop(1,FUR.light);ctx.fillStyle=g;ctx.fill();
+  // 条纹
+  ctx.save();poly();ctx.clip();
+  ctx.strokeStyle=FUR.stripe;ctx.lineCap="round";
+  const nS=clamp(Math.round(len/26),1,6);
+  for(let k=0;k<nS;k++){const i=Math.round(lerp(8,19,nS>1?k/(nS-1):.5)),q=pts[i],w=wAt(q.t);
+    const sd=(k%2?1:-1)*(side==="L"?1:-1);
+    const ax=q.x+q.ty*w*sd*1.1,ay=q.y-q.tx*w*sd*1.1;
+    const bx=q.x-q.ty*w*sd*0.25+q.tx*4,by=q.y+q.tx*w*sd*0.25+q.ty*4;
+    ctx.lineWidth=lerp(6,4,k/Math.max(1,nS-1));ctx.beginPath();ctx.moveTo(ax,ay);ctx.quadraticCurveTo(q.x+q.tx*6,q.y+q.ty*6,bx,by);ctx.stroke();}
+  // 高光
+  ctx.globalAlpha=.18;ctx.strokeStyle="#fff";ctx.lineWidth=5;ctx.beginPath();
+  pts.forEach((q,i)=>{const w=wAt(q.t)*.45,x=q.x+q.ty*w*(side==="L"?-1:1),y=q.y-q.tx*w*(side==="L"?-1:1);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke();
+  ctx.restore();
+  // 两侧描边（肩部开口，融进身体）
+  ctx.strokeStyle=FUR.line;ctx.lineWidth=2.6;ctx.lineJoin="round";ctx.lineCap="round";
+  const i0=Math.ceil(f0*22)+1;for(const side_ of [Lp,Rp]){ctx.beginPath();side_.forEach((v,i)=>{if(i<i0)return;i===i0?ctx.moveTo(v.x,v.y):ctx.lineTo(v.x,v.y)});ctx.stroke();}
+  // 爪子（俯视：看到爪背和三道趾缝）
+  const sc=1+Math.min(lift,1.6)*0.08-pr*0.05,ang=Math.atan2(dy,dx);
+  ctx.translate(PC.x,PC.y);ctx.rotate(ang);ctx.scale(sc,sc);
+  ctx.beginPath();ctx.ellipse(1,0,19,21,0,0,Math.PI*2);
+  const pg=ctx.createRadialGradient(-4,-3,2,0,0,21);pg.addColorStop(0,"#d4b78e");pg.addColorStop(1,FUR.paw);
+  ctx.fillStyle=pg;ctx.fill();ctx.lineWidth=2.6;ctx.strokeStyle=FUR.line;ctx.stroke();
+  ctx.lineWidth=2;ctx.beginPath();
+  for(const yy of [-7.5,0,7.5]){ctx.moveTo(1+19*Math.sqrt(1-(yy/21)**2)-0.5,yy);ctx.lineTo(10,yy*0.8);}
+  ctx.stroke();
   ctx.restore();
 }
-function drawLegs(ctx){
-  // 爪子抬起时在键盘上的影子
-  for(const s of ["L","R"]){const p=paws[s],c=g2c(LEG[s].paw.x,LEG[s].paw.y+18);
-    ctx.fillStyle="rgba(20,30,25,"+(0.22-Math.min(p.lift,1)*0.08)+")";
-    ctx.beginPath();ctx.ellipse(c.x,c.y,34+p.lift*5,10+p.lift*2,0,0,Math.PI*2);ctx.fill();}
-  drawLeg(ctx,"L");drawLeg(ctx,"R");
-}
+function drawArms(ctx){drawArm(ctx,"L");drawArm(ctx,"R");}
 
 /* ================= 眨眼（真眼皮）/ 尾巴 ================= */
 // 眼睛在 640 原图里的位置：中心 + 半径
@@ -242,7 +291,12 @@ function drawKeyboard(ctx){
 function mix(a,b,t){const p=s=>[1,3,5].map(i=>parseInt(s.substr(i,2),16));const A=p(a),B=p(b);return "rgb("+A.map((v,i)=>Math.round(v+(B[i]-v)*t)).join(",")+")"}
 function drawShadows(ctx){
   for(const s of ["L","R"]){const p=paws[s];
-    ctx.fillStyle="rgba(30,40,30,"+(0.22-p.lift*0.1)+")";
+    ctx.fillStyle="rgba(30,40,30,"+Math.max(0.06,0.22-p.lift*0.1)+")";
+    ctx.beginPath();ctx.ellipse(p.pos.x,p.pos.y+4,15+p.lift*4,7+p.lift*2,0,0,Math.PI*2);ctx.fill();}
+}
+function drawShadows(ctx){
+  for(const s of ["L","R"]){const p=paws[s];
+    ctx.fillStyle="rgba(30,40,30,"+Math.max(0.06,0.22-p.lift*0.1)+")";
     ctx.beginPath();ctx.ellipse(p.pos.x,p.pos.y+4,15+p.lift*4,7+p.lift*2,0,0,Math.PI*2);ctx.fill();}
 }
 const sparks=[];
@@ -444,7 +498,9 @@ function tickInner(now){
     sleep.wake=Math.max(0,sleep.wake-dt);
     for(const c of [ctxB,ctxT]){c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,cvBack.width,cvBack.height);c.setTransform(DPR,0,0,DPR,-VIEW.x*DPR,-VIEW.y*DPR);}
     if(fx.shake>0){const a=fx.shake*fx.shake*5;ctxB.translate((Math.random()-.5)*a,(Math.random()-.5)*a);}
-    drawBody(ctxB,now);ctxB.save();ctxB.translate(0,fx.dip*2.5);drawKeyboard(ctxB);ctxB.restore();drawLegs(ctxB);
+    drawBody(ctxB,now);ctxB.save();ctxB.translate(0,fx.dip*2.5);drawKeyboard(ctxB);ctxB.restore();drawShadows(ctxB);
+    if(fx.shake>0){const a=fx.shake*fx.shake*5;ctxT.translate((Math.random()-.5)*a,(Math.random()-.5)*a);}
+    drawArms(ctxT);
     drawBlink(ctxT,now);
     for(let i=sparks.length-1;i>=0;i--){const s=sparks[i];s.x+=s.vx;s.y+=s.vy;s.vy+=.15;s.a-=.035;if(s.a<=0)sparks.splice(i,1)}
     for(const s of sparks){ctxT.fillStyle="rgba(255,190,90,"+s.a+")";ctxT.beginPath();ctxT.arc(s.x,s.y,s.r,0,Math.PI*2);ctxT.fill()}
