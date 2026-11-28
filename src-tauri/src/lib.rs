@@ -98,6 +98,65 @@ fn start_updater(app: tauri::AppHandle) {
     });
 }
 
+/* ---------- 躲猫猫：窗口几何 / 光标 / 计时 ---------- */
+#[derive(serde::Serialize)]
+struct Rect {
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+}
+
+#[tauri::command]
+fn get_rect(window: tauri::WebviewWindow) -> Rect {
+    let p = window.outer_position().unwrap_or_default();
+    let s = window.outer_size().unwrap_or_default();
+    Rect { x: p.x, y: p.y, w: s.width, h: s.height }
+}
+
+#[tauri::command]
+fn set_rect(window: tauri::WebviewWindow, x: i32, y: i32, w: u32, h: u32) {
+    let _ = window.set_size(tauri::PhysicalSize::new(w, h));
+    let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+}
+
+#[tauri::command]
+fn work_area(window: tauri::WebviewWindow) -> (Rect, f64) {
+    let m = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten());
+    match m {
+        Some(m) => {
+            let wa = m.work_area();
+            (
+                Rect { x: wa.position.x, y: wa.position.y, w: wa.size.width, h: wa.size.height },
+                m.scale_factor(),
+            )
+        }
+        None => (Rect { x: 0, y: 0, w: 1920, h: 1080 }, 1.0),
+    }
+}
+
+#[tauri::command]
+fn cursor(app: tauri::AppHandle) -> (f64, f64) {
+    app.cursor_position().map(|p| (p.x, p.y)).unwrap_or((-1e6, -1e6))
+}
+
+#[tauri::command]
+fn passthrough(window: tauri::WebviewWindow, on: bool) {
+    let _ = window.set_ignore_cursor_events(on);
+}
+
+#[tauri::command]
+fn peek_timer(app: tauri::AppHandle, ms: u64, token: u32) {
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        let _ = app.emit("peek-now", token);
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -112,6 +171,7 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
+        .invoke_handler(tauri::generate_handler![get_rect, set_rect, work_area, cursor, passthrough, peek_timer])
         .setup(|app| {
             start_key_listener(app.handle().clone());
             start_updater(app.handle().clone());
@@ -127,8 +187,8 @@ pub fn run() {
             let boot = CheckMenuItem::with_id(app, "boot", "开机自动启动", true, auto_on, None::<&str>)?;
             let demo = MenuItem::with_id(app, "auto", "自动打字演示 开/关", true, None::<&str>)?;
             let pet = MenuItem::with_id(app, "pet", "摸摸头", true, None::<&str>)?;
-            let show = MenuItem::with_id(app, "show", "显示猫咪", true, None::<&str>)?;
-            let hide = MenuItem::with_id(app, "hide", "藏起来", true, None::<&str>)?;
+            let show = MenuItem::with_id(app, "show", "出来吧（回到键盘）", true, None::<&str>)?;
+            let hide = MenuItem::with_id(app, "hide", "躲猫猫（藏起来偷看你）", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
             let ver = MenuItem::with_id(app, "ver", concat!("版本 ", env!("CARGO_PKG_VERSION")), false, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
@@ -175,9 +235,10 @@ pub fn run() {
                         }
                         "show" => {
                             let _ = w.show();
+                            let _ = app.emit("exit-hide", ());
                         }
                         "hide" => {
-                            let _ = w.hide();
+                            let _ = app.emit("enter-hide", ());
                         }
                         "quit" => app.exit(0),
                         _ => {}
