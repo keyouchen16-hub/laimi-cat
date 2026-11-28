@@ -150,6 +150,23 @@ fn passthrough(window: tauri::WebviewWindow, on: bool) {
 }
 
 #[tauri::command]
+fn log(msg: String) {
+    use std::io::Write;
+    let Some(home) = std::env::var_os("USERPROFILE") else { return };
+    let path = std::path::PathBuf::from(home).join("LaimiCat-updates").join("laimi.log");
+    if std::fs::metadata(&path).map(|m| m.len() > 200_000).unwrap_or(false) {
+        let _ = std::fs::remove_file(&path);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let _ = writeln!(f, "{} {}", t, msg);
+    }
+}
+
+#[tauri::command]
 fn peek_timer(app: tauri::AppHandle, ms: u64, token: u32) {
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(ms));
@@ -171,7 +188,7 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![get_rect, set_rect, work_area, cursor, passthrough, peek_timer])
+        .invoke_handler(tauri::generate_handler![get_rect, set_rect, work_area, cursor, passthrough, peek_timer, log])
         .setup(|app| {
             start_key_listener(app.handle().clone());
             start_updater(app.handle().clone());
