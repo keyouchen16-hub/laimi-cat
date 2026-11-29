@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::sync::Mutex;
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
@@ -10,13 +9,48 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 const BASE_W: f64 = 620.0;
 const BASE_H: f64 = 540.0;
 
+/// 猫"出去玩"时为 true；记住打字位置，一按键就在 Rust 里立刻把窗口放回去（不等网页那边）
+static AWAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static HOME_RECT: Mutex<Option<(i32, i32, u32, u32)>> = Mutex::new(None);
+
+#[tauri::command]
+fn set_away(on: bool, x: i32, y: i32, w: u32, h: u32) {
+    if on && w > 0 && h > 0 && x > -20000 {
+        *HOME_RECT.lock().unwrap() = Some((x, y, w, h));
+    }
+    AWAY.store(on, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn come_home(app: &tauri::AppHandle) {
+    if !AWAY.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let rect = *HOME_RECT.lock().unwrap();
+    if let (Some((x, y, w, h)), Some(win)) = (rect, app.get_webview_window("main")) {
+        let _ = win.set_ignore_cursor_events(false);
+        let _ = win.set_size(tauri::PhysicalSize::new(w, h));
+        let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+    }
+}
+
 fn start_key_listener(app: tauri::AppHandle) {
     std::thread::spawn(move || {
-        let pressed: Mutex<HashSet<String>> = Mutex::new(HashSet::new());
+        // 记录每个键上次触发的时间：防止漏掉的"松开"事件让某个键永远失效
+        let pressed: Mutex<std::collections::HashMap<String, std::time::Instant>> =
+            Mutex::new(std::collections::HashMap::new());
         let _ = rdev::listen(move |ev| match ev.event_type {
             rdev::EventType::KeyPress(k) => {
+                come_home(&app);
                 let name = format!("{:?}", k);
-                if pressed.lock().unwrap().insert(name.clone()) {
+                let now = std::time::Instant::now();
+                let mut map = pressed.lock().unwrap();
+                let fire = match map.get(&name) {
+                    Some(t) => now.duration_since(*t) > std::time::Duration::from_millis(1200),
+                    None => true,
+                };
+                if fire {
+                    map.insert(name.clone(), now);
+                    drop(map);
                     let _ = app.emit("global-key", name);
                 }
             }
@@ -193,7 +227,7 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![get_rect, set_rect, set_pos, work_area, cursor, passthrough, peek_timer, log])
+        .invoke_handler(tauri::generate_handler![get_rect, set_rect, set_pos, work_area, cursor, passthrough, peek_timer, log, set_away])
         .setup(|app| {
             start_key_listener(app.handle().clone());
             start_updater(app.handle().clone());
@@ -234,7 +268,7 @@ pub fn run() {
             let (top_c, pass_c, boot_c, naughty_c) = (top.clone(), pass.clone(), boot.clone(), naughty.clone());
             TrayIconBuilder::with_id("main")
                 .icon(app.default_window_icon().unwrap().clone())
-                .tooltip("来咪打字猫")
+                .tooltip("LaimiCat")
                 .menu(&menu)
                 .on_menu_event(move |app, e| {
                     let Some(w) = app.get_webview_window("main") else { return };
