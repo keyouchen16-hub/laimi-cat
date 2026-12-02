@@ -15,14 +15,21 @@ jobs:
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
       - run: npm ci
-      - run: npx tauri build --bundles app
-      - run: ditto -c -k --sequesterRsrc --keepParent src-tauri/target/release/bundle/macos/LaimiCat.app LaimiCat-macos-arm64.zip
+      - run: npx tauri build --target universal-apple-darwin --bundles app
+      - name: Verify both architectures and signature
+        run: |
+          APP=src-tauri/target/universal-apple-darwin/release/bundle/macos/LaimiCat.app
+          lipo -verify_arch arm64 x86_64 "$APP/Contents/MacOS/laimi-cat"
+          codesign --verify --deep --strict "$APP"
+      - run: ditto -c -k --sequesterRsrc --keepParent src-tauri/target/universal-apple-darwin/release/bundle/macos/LaimiCat.app LaimiCat-macos-universal.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: LaimiCat-macos-arm64
-          path: LaimiCat-macos-arm64.zip
+          name: LaimiCat-macos-universal
+          path: LaimiCat-macos-universal.zip
           if-no-files-found: error
