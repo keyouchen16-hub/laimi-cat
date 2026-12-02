@@ -57,3 +57,11 @@ npx tauri build    # 打包 Windows 安装包（NSIS）
 ## 许可证
 
 [MIT](LICENSE)
+
+
+## macOS（Apple Silicon）
+
+构建：`npm ci`，然后 `npm run tauri -- build --bundles app,dmg`。
+安装：将生成的 LaimiCat.app 拖入应用程序。第一次启动后，在「系统设置 → 隐私与安全 → 输入监控」允许 LaimiCat，重新打开应用后测试全局打字；如果系统要求辅助功能权限，也需允许。没有权限时可以用菜单中的自动打字演示检查动画。
+
+Mac 使用透明窗口和菜单栏图标；日志位于系统应用日志目录。Windows 的 EXE 文件夹自动更新仅在 Windows 启用。此本地构建未进行 Apple 公证。

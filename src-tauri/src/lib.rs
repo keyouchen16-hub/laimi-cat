@@ -26,11 +26,14 @@ fn come_home(app: &tauri::AppHandle) {
         return;
     }
     let rect = *HOME_RECT.lock().unwrap();
-    if let (Some((x, y, w, h)), Some(win)) = (rect, app.get_webview_window("main")) {
-        let _ = win.set_ignore_cursor_events(false);
-        let _ = win.set_size(tauri::PhysicalSize::new(w, h));
-        let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
-    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let (Some((x, y, w, h)), Some(win)) = (rect, handle.get_webview_window("main")) {
+            let _ = win.set_ignore_cursor_events(false);
+            let _ = win.set_size(tauri::PhysicalSize::new(w, h));
+            let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+        }
+    });
 }
 
 fn start_key_listener(app: tauri::AppHandle) {
@@ -38,7 +41,7 @@ fn start_key_listener(app: tauri::AppHandle) {
         // 记录每个键上次触发的时间：防止漏掉的"松开"事件让某个键永远失效
         let pressed: Mutex<std::collections::HashMap<String, std::time::Instant>> =
             Mutex::new(std::collections::HashMap::new());
-        let _ = rdev::listen(move |ev| match ev.event_type {
+        let result = rdev::listen(move |ev| match ev.event_type {
             rdev::EventType::KeyPress(k) => {
                 come_home(&app);
                 let name = format!("{:?}", k);
@@ -59,16 +62,21 @@ fn start_key_listener(app: tauri::AppHandle) {
             }
             _ => {}
         });
+        if let Err(error) = result {
+            eprintln!("Global keyboard listener failed: {error:?}. On macOS, enable LaimiCat in System Settings > Privacy & Security > Input Monitoring, then relaunch.");
+        }
     });
 }
 
 /// 自动更新：监视 %USERPROFILE%\LaimiCat-updates，出现更高版本的安装包就静默覆盖安装并重启
+#[cfg(windows)]
 fn parse_ver(name: &str) -> Option<(u32, u32, u32)> {
     let v = name.strip_prefix("LaimiCat_")?.split('_').next()?;
     let mut it = v.split('.').map(|x| x.parse::<u32>().ok());
     Some((it.next()??, it.next()??, it.next()??))
 }
 
+#[cfg(windows)]
 fn start_updater(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         let Some(home) = std::env::var_os("USERPROFILE") else { return };
@@ -189,10 +197,11 @@ fn passthrough(window: tauri::WebviewWindow, on: bool) {
 }
 
 #[tauri::command]
-fn log(msg: String) {
+fn log(app: tauri::AppHandle, msg: String) {
     use std::io::Write;
-    let Some(home) = std::env::var_os("USERPROFILE") else { return };
-    let path = std::path::PathBuf::from(home).join("LaimiCat-updates").join("laimi.log");
+    let Ok(dir) = app.path().app_log_dir() else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("laimi.log");
     if std::fs::metadata(&path).map(|m| m.len() > 200_000).unwrap_or(false) {
         let _ = std::fs::remove_file(&path);
     }
@@ -229,8 +238,18 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .invoke_handler(tauri::generate_handler![get_rect, set_rect, set_pos, work_area, cursor, passthrough, peek_timer, log, set_away])
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            unsafe {
+                // Ask the OS to show its input-monitoring authorization prompt.
+                #[link(name = "CoreGraphics", kind = "framework")]
+                extern "C" { fn CGRequestListenEventAccess() -> bool; }
+                CGRequestListenEventAccess();
+            }
             start_key_listener(app.handle().clone());
+            #[cfg(windows)]
             start_updater(app.handle().clone());
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             let s1 = MenuItem::with_id(app, "s40", "迷你", true, None::<&str>)?;
             let s2 = MenuItem::with_id(app, "s50", "小", true, None::<&str>)?;
@@ -323,3 +342,4 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running laimi-cat");
 }
+

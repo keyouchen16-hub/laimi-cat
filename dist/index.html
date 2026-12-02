@@ -23,7 +23,7 @@ const LAYOUT=[ // [id,label,宽u] ; id=null 表示空隙
  [["Tab","Tab",1.5],["KeyQ","Q",1],["KeyW","W",1],["KeyE","E",1],["KeyR","R",1],["KeyT","T",1],["KeyY","Y",1],["KeyU","U",1],["KeyI","I",1],["KeyO","O",1],["KeyP","P",1],["LeftBracket","[",1],["RightBracket","]",1],["BackSlash","\\",1.5],[null,"",.5],["Delete","Del",1],["End","End",1],["PageDown","PgDn",1]],
  [["CapsLock","Caps",1.75],["KeyA","A",1],["KeyS","S",1],["KeyD","D",1],["KeyF","F",1],["KeyG","G",1],["KeyH","H",1],["KeyJ","J",1],["KeyK","K",1],["KeyL","L",1],["SemiColon",";",1],["Quote","'",1],["Return","Enter",2.25]],
  [["ShiftLeft","Shift",2.25],["KeyZ","Z",1],["KeyX","X",1],["KeyC","C",1],["KeyV","V",1],["KeyB","B",1],["KeyN","N",1],["KeyM","M",1],["Comma",",",1],["Dot",".",1],["Slash","/",1],["ShiftRight","Shift",2.75],[null,"",1.5],["UpArrow","↑",1]],
- [["ControlLeft","Ctrl",1.25],["MetaLeft","Win",1.25],["Alt","Alt",1.25],["Space","",6.25],["AltGr","Alt",1.25],["MetaRight","Win",1.25],["Menu","Menu",1.25],["ControlRight","Ctrl",1.25],[null,"",.5],["LeftArrow","←",1],["DownArrow","↓",1],["RightArrow","→",1]]
+ [["ControlLeft","Ctrl",1.25],["MetaLeft",/Mac/.test(navigator.platform)?"⌘":"Win",1.25],["Alt","Alt",1.25],["Space","",6.25],["AltGr","Alt",1.25],["MetaRight",/Mac/.test(navigator.platform)?"⌘":"Win",1.25],["Menu","Menu",1.25],["ControlRight","Ctrl",1.25],[null,"",.5],["LeftArrow","←",1],["DownArrow","↓",1],["RightArrow","→",1]]
 ];
 const ROW_Y=[0,1.5,2.5,3.5,4.5,5.5],TOT_W=18.5,TOT_H=6.5;
 const KB={w:TOT_W*U+KPAD*2,h:TOT_H*U+KPAD*2};KB.x=MID_X-KB.w/2;KB.y=ROOT.L.y+30;
@@ -564,3 +564,4 @@ setInterval(()=>{if(mode==="hidden"&&performance.now()-hiddenSince>150000&&!pk){
 requestAnimationFrame(tick);
 })();
 </script></body></html>
+
