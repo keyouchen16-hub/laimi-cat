@@ -27,6 +27,37 @@ jobs:
           APP=src-tauri/target/universal-apple-darwin/release/bundle/macos/LaimiCat.app
           lipo "$APP/Contents/MacOS/laimi-cat" -verify_arch arm64 x86_64
           codesign --verify --deep --strict "$APP"
+      - name: Launch packaged app and check startup
+        run: |
+          python3 - <<'PY'
+          import pathlib, subprocess, time, json
+          app = pathlib.Path("src-tauri/target/universal-apple-darwin/release/bundle/macos/LaimiCat.app")
+          with open("startup.log", "w") as log:
+              proc = subprocess.Popen([str(app / "Contents/MacOS/laimi-cat")], stdout=log, stderr=subprocess.STDOUT)
+              try:
+                  time.sleep(15)
+                  result = {"pid": proc.pid, "exit_code": proc.poll(), "survived_15_seconds": proc.poll() is None}
+                  pathlib.Path("startup-result.json").write_text(json.dumps(result, indent=2))
+                  print(json.dumps(result))
+                  if proc.poll() is not None:
+                      raise SystemExit("Packaged app exited during startup; inspect startup.log")
+              finally:
+                  if proc.poll() is None:
+                      proc.terminate()
+                      try:
+                          proc.wait(timeout=5)
+                      except subprocess.TimeoutExpired:
+                          proc.kill()
+                          proc.wait()
+          PY
+      - name: Upload startup diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-startup-diagnostics
+          path: |
+            startup.log
+            startup-result.json
       - run: ditto -c -k --sequesterRsrc --keepParent src-tauri/target/universal-apple-darwin/release/bundle/macos/LaimiCat.app LaimiCat-macos-universal.zip
       - uses: actions/upload-artifact@v4
         with:
