@@ -25,7 +25,7 @@ jobs:
       - name: Verify both architectures and signature
         run: |
           APP=src-tauri/target/universal-apple-darwin/release/bundle/macos/LaimiCat.app
-          lipo -verify_arch arm64 x86_64 "$APP/Contents/MacOS/laimi-cat"
+          lipo "$APP/Contents/MacOS/laimi-cat" -verify_arch arm64 x86_64
           codesign --verify --deep --strict "$APP"
       - run: ditto -c -k --sequesterRsrc --keepParent src-tauri/target/universal-apple-darwin/release/bundle/macos/LaimiCat.app LaimiCat-macos-universal.zip
       - uses: actions/upload-artifact@v4
